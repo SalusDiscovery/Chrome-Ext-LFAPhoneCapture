@@ -1,0 +1,163 @@
+/**
+ * content-hotkey.js — Lightweight capture-phase hotkey listener for
+ * Google Sheets & Microsoft Excel for the Web (.xlsx).
+ *
+ * Runs with all_frames: true so shortcuts work inside Excel Online iframes too.
+ * Automatically avoids hijacking keystrokes while the user is actively typing
+ * inside a visible cell text editor or formula bar.
+ */
+(function() {
+  'use strict';
+
+  const util = window.FIAHotkeyUtil;
+  if (!util) return;
+
+  let activeHotkey = util.DEFAULT_HOTKEY;
+  let lastTriggerMs = 0;
+
+  function loadHotkey() {
+    if (!chrome || !chrome.storage || !chrome.storage.local) return;
+    chrome.storage.local.get([util.STORAGE_KEY], (res) => {
+      if (res && res[util.STORAGE_KEY]) {
+        activeHotkey = res[util.STORAGE_KEY];
+      }
+    });
+  }
+
+  loadHotkey();
+  if (chrome && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === 'local' && changes[util.STORAGE_KEY] && changes[util.STORAGE_KEY].newValue) {
+        activeHotkey = changes[util.STORAGE_KEY].newValue;
+      }
+    });
+  }
+
+  /**
+   * Detect whether the user is actively editing text (formula bar, modal dialog,
+   * or an open cell editor) vs. simply navigating/highlighting cells on the grid.
+   */
+  function isActivelyTypingText() {
+    const el = document.activeElement;
+    if (!el || el === document.body || el === document.documentElement) return false;
+
+    // Formula bars in Google Sheets and Excel Web
+    const id = (el.id || '').toLowerCase();
+    const aria = (el.getAttribute && (el.getAttribute('aria-label') || '')).toLowerCase();
+    if (id.includes('formula') || aria.includes('formula')) {
+      return true;
+    }
+
+    const tag = (el.tagName || '').toUpperCase();
+    const isEditable = tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
+    if (!isEditable) return false;
+
+    // Google Sheets / Excel Web keep a tiny hidden offscreen textarea/div focused during grid navigation.
+    // Only treat it as "actively typing" when it has visible editor geometry AND non-empty editing text or visible caret box.
+    const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+    const visibleBox = rect.width > 24 && rect.height > 12;
+    if (!visibleBox) return false;
+
+    // In Google Sheets, .cell-input sits inside .cell-input-wrapper which stays invisible until edit mode starts
+    if (el.classList && el.classList.contains('cell-input')) {
+      const style = window.getComputedStyle(el);
+      if (style.visibility === 'hidden' || style.opacity === '0') return false;
+      // If text is present in the inline cell input, user is editing that cell
+      if ((el.textContent || '').length > 0) return true;
+      // Check parent wrapper visibility (Google Sheets hides wrapper at left:-10000px when idle)
+      if (rect.left < -100 || rect.top < -100) return false;
+      return true;
+    }
+
+    // Standard visible form inputs (e.g. Share dialog, Sheet rename, Search bar)
+    if (rect.left < -100 || rect.top < -100) return false;
+    return true;
+  }
+
+  window.addEventListener('keydown', (ev) => {
+    if (!activeHotkey) return;
+    if (!util.matchesHotkey(ev, activeHotkey)) return;
+    if (isActivelyTypingText()) return;
+
+    const now = Date.now();
+    if (now - lastTriggerMs < 250) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+    lastTriggerMs = now;
+
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+
+    chrome.runtime.sendMessage({
+      type: 'FIA_CAPTURE_TRIGGER',
+      source: 'content_hotkey'
+    }).catch(() => {});
+  }, { capture: true });
+
+  // Only show the compact floating toast in the top-level spreadsheet window
+  let toastTimer = null;
+  function showCornerToast(ok, text) {
+    if (window.top !== window) return;
+    let el = document.getElementById('fia-lfa-sheet-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'fia-lfa-sheet-toast';
+      el.style.cssText = [
+        'position:fixed;right:18px;bottom:18px;z-index:2147483647;',
+        'padding:9px 14px;border-radius:10px;font-family:system-ui,-apple-system,sans-serif;',
+        'font-size:12.5px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,0.35);',
+        'pointer-events:none;transition:opacity 0.2s ease;'
+      ].join('');
+      document.documentElement.appendChild(el);
+    }
+    el.style.background = ok ? '#065f46' : '#92400e';
+    el.style.color = '#f8fafc';
+    el.style.border = ok ? '1px solid #34d399' : '1px solid #fbbf24';
+    el.textContent = text;
+    el.style.opacity = '1';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      if (el) el.style.opacity = '0';
+    }, 2200);
+  }
+
+  async function writeClipboardInFocusedTab(text) {
+    if (!text) return false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  if (chrome && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg) => {
+      if (!msg) return;
+      if (msg.type === 'FIA_SHOW_TOAST') {
+        showCornerToast(Boolean(msg.ok), msg.text || '');
+      } else if (msg.type === 'FIA_WRITE_CLIPBOARD_AND_TOAST') {
+        // Only write from the frame that owns focus (or top frame) to avoid duplicate clipboard writes
+        if (document.hasFocus() || window.top === window) {
+          if (msg.tsv) writeClipboardInFocusedTab(msg.tsv);
+        }
+        showCornerToast(Boolean(msg.ok), msg.text || '');
+      }
+    });
+  }
+})();

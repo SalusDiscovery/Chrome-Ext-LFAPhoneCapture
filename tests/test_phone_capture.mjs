@@ -1,0 +1,181 @@
+#!/usr/bin/env node
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+const require = createRequire(import.meta.url);
+
+const QR = require('../shared/js/qr-svg.js');
+const P2P = require('../shared/js/p2p-link.js');
+const FMT = require('../shared/js/row-formatter.js');
+const HK = require('../shared/js/hotkey-util.js');
+
+// 1. Manifest V3 & Vendored Artifact Integrity (both panel/ and docs/ for GitHub Pages!)
+{
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+  assert.equal(manifest.manifest_version, 3);
+  assert.ok(manifest.permissions.includes('sidePanel'));
+  assert.ok(manifest.permissions.includes('clipboardWrite'));
+  assert.ok(manifest.content_security_policy.extension_pages.includes("'wasm-unsafe-eval'"));
+  assert.ok(fs.existsSync(path.join(ROOT, manifest.side_panel.default_path)));
+  assert.ok(fs.existsSync(path.join(ROOT, manifest.background.service_worker)));
+  assert.equal(manifest.content_scripts[0].all_frames, true);
+
+  for (const base of ['panel/vendor/fia', 'docs/vendor/fia']) {
+    for (const rel of [
+      'dist/lfa_computer.js',
+      'dist/lfa_computer.wasm',
+      'js/fia-camera-source.js',
+      'js/fia-overlay.js',
+      'js/fia-plot.js',
+      'js/fia-stream.js',
+      'js/fia-worker.js',
+      'VERSION.json'
+    ]) {
+      assert.ok(fs.existsSync(path.join(ROOT, base, rel)), `Missing ${base}/${rel}`);
+    }
+  }
+  assert.ok(fs.existsSync(path.join(ROOT, 'docs/index.html')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'docs/js/p2p-link.js')));
+  assert.ok(fs.existsSync(path.join(ROOT, 'docs/js/phone-app.js')));
+}
+
+// 2. Pure-JS ISO/IEC 18004 QR Code SVG Generator Tests
+{
+  const creds = P2P.generateRoomCredentials();
+  assert.ok(creds.roomId.startsWith('fia-'));
+  assert.ok(creds.keyB64.length >= 20);
+
+  const pairUrl = P2P.buildPairingUrl('https://jaywarrick.github.io/Chrome-Ext-LFAPhoneCapture/', {
+    roomId: creds.roomId,
+    keyB64: creds.keyB64,
+    signalServer: P2P.DEFAULT_SIGNAL_SERVER
+  });
+  const parsed = P2P.parsePairingUrl(pairUrl);
+  assert.equal(parsed.roomId, creds.roomId);
+  assert.equal(parsed.keyB64, creds.keyB64);
+  assert.equal(parsed.signalServer, P2P.DEFAULT_SIGNAL_SERVER);
+
+  // Encode pairing URL into QR matrix & verify finder patterns + dark module + SVG output
+  const mat = QR.encodeMatrix(pairUrl);
+  assert.ok(mat.version >= 4 && mat.version <= 8, `Expected QR v4..v8 for pairing URL, got v${mat.version}`);
+  assert.equal(mat.size, mat.version * 4 + 17);
+  // Top-left 7x7 finder core (rows 2..4, cols 2..4) must be solid dark
+  for (let r = 2; r <= 4; r++) {
+    for (let c = 2; c <= 4; c++) {
+      assert.equal(mat.modules[r][c], 1, `Finder core at (${r},${c}) must be dark`);
+    }
+  }
+  // Standard ISO dark module at (size - 8, 8)
+  assert.equal(mat.modules[mat.size - 8][8], 1, 'ISO dark module must be 1');
+
+  const { svg } = QR.renderSvg(pairUrl, { quietZone: 3 });
+  assert.ok(svg.startsWith('<svg ') && svg.endsWith('</svg>'));
+
+  // Test longer URL triggering Version >= 7 (Golay version bits path!)
+  const longUrl = pairUrl + '&extra=' + 'x'.repeat(80);
+  const longMat = QR.encodeMatrix(longUrl);
+  assert.ok(longMat.version >= 7, `Long URL should select QR version >= 7, got v${longMat.version}`);
+}
+
+// 3. End-to-End AES-128-GCM Encryption & Multi-Chunk Reassembly Tests
+{
+  const { keyB64 } = P2P.generateRoomCredentials();
+  const key = await P2P.importAesKey(keyB64);
+  const sampleMsg = { sig: 'offer', sdp: { type: 'offer', sdp: 'v=0\r\no=- 12345 2 IN IP4 127.0.0.1' } };
+  const encrypted = await P2P.encryptJson(sampleMsg, key);
+  assert.ok(!encrypted.includes('127.0.0.1'), 'Ciphertext must not leak plaintext SDP');
+  const decrypted = await P2P.decryptJson(encrypted, key);
+  assert.deepEqual(decrypted, sampleMsg, 'AES-GCM decrypt must match original object exactly');
+
+  // Wrong key must fail decryption
+  const wrongKey = await P2P.importAesKey(P2P.generateRoomCredentials().keyB64);
+  await assert.rejects(() => P2P.decryptJson(encrypted, wrongKey), 'Wrong AES key must reject');
+
+  // Chunking & reassembly of a 42 KB payload (simulating full-res capture + JPEG crop over relay!)
+  const bigStr = JSON.stringify({ type: 'capture_payload', data: 'A'.repeat(42000) });
+  const chunks = P2P.splitChunks(bigStr, 2200, 'msg-42');
+  assert.ok(chunks.length >= 19, '42 KB payload should split into >= 19 relay-safe chunks');
+  const reasm = new P2P.ChunkReassembler();
+  let assembled = null;
+  // Deliver slightly out-of-order to verify order-independent reassembly!
+  const reordered = [chunks[1], chunks[0], ...chunks.slice(2)];
+  for (const ch of reordered) {
+    assembled = reasm.push(ch);
+  }
+  assert.equal(assembled, bigStr, 'ChunkReassembler must reconstruct exact 42 KB payload');
+}
+
+// 4. End-to-End Phone WASM -> P2P JSON Wire Transfer -> PC Raw Pixel TSV Formatting!
+{
+  const createFiaLfaModule = require('../docs/vendor/fia/dist/lfa_computer.js');
+  const mod = await createFiaLfaModule();
+  const handle = mod._fia_lfa_create();
+
+  const W = 640, H = 480;
+  const rgba = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      let r = 35, g = 40, b = 45;
+      if (x >= 110 && x <= 530 && y >= 205 && y <= 275) {
+        r = 242; g = 242; b = 240;
+        const cInk = Math.exp(-0.5 * ((x - 416) / 5.0) ** 2);
+        const tInk = 0.78 * Math.exp(-0.5 * ((x - 324) / 5.2) ** 2);
+        const ink = Math.max(cInk, tInk);
+        r = Math.round(r - ink * 45);
+        g = Math.round(g - ink * 185);
+        b = Math.round(b - ink * 70);
+      }
+      rgba[i] = r; rgba[i + 1] = g; rgba[i + 2] = b; rgba[i + 3] = 255;
+    }
+  }
+
+  const cfgStr = JSON.stringify({
+    registration_mode: 'guide_assisted',
+    guide_orientation: 'landscape',
+    local_bg_mode: 'warrick',
+    rolling_frames: 1,
+    compute_auc: true
+  });
+  const cfgPtr = mod._fia_alloc(cfgStr.length + 1);
+  mod.stringToUTF8(cfgStr, cfgPtr, cfgStr.length + 1);
+  assert.equal(mod._fia_configure(handle, cfgPtr), 1);
+  mod._fia_free(cfgPtr);
+
+  const imgPtr = mod._fia_alloc(rgba.length);
+  mod.HEAPU8.set(rgba, imgPtr);
+  const jsonPtr = mod._fia_compute_rgba(handle, imgPtr, W, H, 1, 100.0, 0, 256);
+  const phonePacket = JSON.parse(mod.UTF8ToString(jsonPtr));
+
+  // Simulate phone-app.js wire serialization -> P2P chunked JSON -> panel-app.js deserialization
+  const wireVecs = {};
+  const vc = mod._fia_result_vector_count(handle);
+  for (let i = 0; i < vc; i++) {
+    const name = mod.UTF8ToString(mod._fia_result_vector_name(handle, i));
+    const len = mod._fia_result_vector_length(handle, i);
+    const ptr = mod._fia_result_vector_ptr(handle, i);
+    wireVecs[name] = Array.from(new Float32Array(mod.HEAPF32.buffer, ptr, len), (v) => Math.round(v * 1000) / 1000);
+  }
+  mod._fia_free(imgPtr);
+  mod._fia_destroy(handle);
+
+  const wireJson = JSON.stringify({ type: 'capture_payload', packet: phonePacket, vectors: wireVecs });
+  const received = JSON.parse(wireJson);
+  const pcVecs = {};
+  for (const [k, arr] of Object.entries(received.vectors)) pcVecs[k] = new Float32Array(arr);
+
+  const opts = { pxTestSide: 160, pxOtherSide: 50, vectorSource: 'smooth', seqNum: 1 };
+  const headers = FMT.buildHeaderColumns(received.packet, opts);
+  const row = FMT.formatRowTsv(received.packet, pcVecs, opts);
+  assert.equal(headers.length, row.cols.length);
+  assert.ok(parseFloat(row.cols[headers.indexOf('px_0')]) > 80, 'PC px_0 must land directly on Control peak');
+  assert.ok(parseFloat(row.cols[headers.indexOf('T_A_Peak')]) > 50, 'PC T_A_Peak must preserve strong test signal');
+
+  assert.equal(HK.matchesHotkey({ code: 'Space', key: ' ', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, HK.DEFAULT_HOTKEY), true);
+  console.log(`[PASS] Chrome-Ext-LFAPhoneCapture full suite passed! (QR v${QR.encodeMatrix('https://example.com/?r=fia-1234567890abcdef#k=1234567890123456789012').version}, AES-GCM E2E OK, Phone WASM -> P2P -> PC TSV: C=${received.packet.data.control.signal.toFixed(1)}, T_A=${received.packet.data.lines[0].signal.toFixed(1)}, cols=${row.cols.length})`);
+}

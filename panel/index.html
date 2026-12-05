@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FIA LFA Phone Capture — Side Panel</title>
+  <link rel="stylesheet" href="./css/panel.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>LFA Phone Link</span>
+      </div>
+      <div class="top-badges">
+        <span id="linkBadge" class="pill pill-wait">WAIT QR</span>
+        <span id="stripBadge" class="pill">IDLE</span>
+        <span id="hotkeyBadge" class="pill pill-key" title="PC remote-capture hotkey">Shift+Space</span>
+      </div>
+    </header>
+
+    <!-- QR Pairing Card -->
+    <section class="card">
+      <div class="qr-card-head">
+        <div>
+          <strong style="font-size:12px;">Phone P2P Pairing</strong>
+          <div id="linkDetail" class="link-status-line">Scan QR with your phone camera to connect over Wi-Fi.</div>
+        </div>
+        <div style="display:flex;gap:5px;">
+          <button id="btnToggleQr" type="button" class="btn btn-sm">Hide QR</button>
+          <button id="btnNewRoom" type="button" class="btn btn-sm" title="Generate a fresh encrypted session QR">New QR</button>
+        </div>
+      </div>
+
+      <div id="qrBody" class="qr-body">
+        <div id="qrFrame" class="qr-frame" aria-label="Phone pairing QR code"></div>
+        <div class="qr-instructions">
+          Analysis runs <strong>locally on your phone at 30–60 FPS</strong> (zero dropped frames). Tap <strong>Capture</strong> on your phone to copy the full row directly to this PC's clipboard!
+        </div>
+        <div class="qr-actions">
+          <button id="btnCopyPairUrl" type="button" class="btn btn-sm">Copy Phone URL</button>
+          <button id="btnOpenLocalSim" type="button" class="btn btn-primary btn-sm" title="Open the phone reader in a local Chrome tab to test P2P pairing without deploying GitHub Pages">
+            Test in Local Tab
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Mirror from Phone (<fia-lfa-plot>) -->
+    <fia-lfa-plot id="livePlot" title="Live Phone Profile" height="185" y-max="150" asinh-cofactor="5"></fia-lfa-plot>
+
+    <!-- Capture Controls -->
+    <section class="card capture-bar">
+      <div class="capture-row-main">
+        <button id="btnRemoteCapture" type="button" class="btn btn-capture" disabled>
+          Remote Capture on Phone (<span id="btnHotkeyLabel">Shift+Space</span>)
+        </button>
+        <button id="btnCopyHeader" type="button" class="btn btn-sm" title="Copy column headers for Row 1">
+          Copy Header
+        </button>
+      </div>
+      <div class="capture-row-opts">
+        <label><input id="chkRequireLocked" type="checkbox" checked /> Require LOCKED</label>
+        <label><input id="chkChime" type="checkbox" checked /> Audio Chime</label>
+        <span id="colCountLabel">241 cols</span>
+      </div>
+      <div id="toastBanner" class="toast-banner"></div>
+    </section>
+
+    <!-- First-Acquisition Smart Span Check -->
+    <section id="spanAlert" class="span-alert" role="alert">
+      <div class="span-alert-title">Check Pixel Vector Span Before Continuing</div>
+      <ul id="spanAlertReasons"></ul>
+      <div id="spanAlertSuggestion"></div>
+      <div class="span-alert-actions">
+        <button id="btnApplySpan" type="button" class="btn btn-warn btn-sm">Apply Suggested &amp; Re-Copy Row</button>
+        <button id="btnIgnoreSpan" type="button" class="btn btn-sm">Ignore &amp; Keep Current</button>
+      </div>
+    </section>
+
+    <!-- Settings Drawer -->
+    <details id="settingsBox" class="section-box">
+      <summary>Settings: Phone URL, Hotkey, Pixel Span &amp; Remote LFA Config</summary>
+      <div class="section-body">
+        <div class="settings-group">
+          <div class="settings-group-title">Phone App Hosting &amp; Signaling</div>
+          <div class="form-grid">
+            <div class="field field-full">
+              <label for="inPhoneUrl">Hosted HTTPS Phone App URL (GitHub Pages /docs)</label>
+              <input id="inPhoneUrl" type="url" value="https://jaywarrick.github.io/Chrome-Ext-LFAPhoneCapture/" />
+            </div>
+            <div class="field field-full">
+              <label for="inSignalServer">WebRTC Signaling Relay (Default: ntfy.sh, E2E AES-GCM)</label>
+              <input id="inSignalServer" type="url" value="https://ntfy.sh" />
+            </div>
+          </div>
+          <div class="hint">
+            Enable GitHub Pages on <code>/docs</code> for free HTTPS mobile camera access, then set your repo's Pages URL above.
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-title">PC Remote-Capture Quick-Key</div>
+          <div class="hotkey-row">
+            <select id="hotkeyPresetSelect">
+              <option value="shift_space">Shift+Space (Recommended)</option>
+              <option value="shift_enter">Shift+Enter</option>
+              <option value="alt_space">Alt+Space</option>
+              <option value="f8">F8</option>
+              <option value="f9">F9</option>
+              <option value="custom">Custom...</option>
+            </select>
+            <button id="btnRecordHotkey" type="button" class="btn btn-sm">Record Key</button>
+          </div>
+          <div class="hint">
+            Capture works by tapping <strong>Capture</strong> on your phone OR pressing this quick-key in Google Sheets / Excel Web.
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-title">Raw Pixel Profile Output (Zero Interpolation)</div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="inPxTestSide">Test Side (px from C)</label>
+              <input id="inPxTestSide" type="number" min="10" max="1500" step="10" value="160" />
+            </div>
+            <div class="field">
+              <label for="inPxOtherSide">Opposite Side (px from C)</label>
+              <input id="inPxOtherSide" type="number" min="5" max="1000" step="5" value="50" />
+            </div>
+            <div class="field">
+              <label for="selVectorSource">Profile Signal</label>
+              <select id="selVectorSource">
+                <option value="smooth" selected>smooth (Local Peak Avg)</option>
+                <option value="sig_rel">sig_rel (Step-1 ALS)</option>
+                <option value="raw">raw (Inverted Green)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="btnRearmSpan">First-Run Span Check</label>
+              <button id="btnRearmSpan" type="button" class="btn btn-sm">Re-Check Next</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-group">
+          <div class="settings-group-title">Remote Phone LFA Parameters (Synced Live Over P2P)</div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="selRollingN">Rolling Frames (N)</label>
+              <select id="selRollingN">
+                <option value="1">1</option>
+                <option value="3">3</option>
+                <option value="5">5</option>
+                <option value="7">7</option>
+                <option value="9" selected>9 (Recommended)</option>
+                <option value="11">11</option>
+                <option value="13">13</option>
+                <option value="15">15</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="selEsd">Rosner ESD Filter</label>
+              <select id="selEsd">
+                <option value="0">Off</option>
+                <option value="0.95">0.95 (N=5)</option>
+                <option value="0.99" selected>0.99 (N≥7)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="selLocalBg">Quantification Mode</label>
+              <select id="selLocalBg">
+                <option value="warrick" selected>Warrick (2-Step ALS)</option>
+                <option value="als">ALS (2-Step Local ALS)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="selGuide">Viewfinder Guide</label>
+              <select id="selGuide">
+                <option value="landscape" selected>Landscape</option>
+                <option value="portrait">Portrait</option>
+                <option value="auto">Auto (Unguided)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="selConjugate">Conjugate Color</label>
+              <select id="selConjugate">
+                <option value="magenta" selected>Magenta / Red / Gold</option>
+                <option value="any">Any</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="inTestOffset">Test Guess (mm)</label>
+              <input id="inTestOffset" type="number" step="0.5" value="-5.5" />
+            </div>
+            <div class="field">
+              <label for="inTestSigma">Test Search SD (mm)</label>
+              <input id="inTestSigma" type="number" min="0.5" max="15" step="0.25" value="3.15" />
+            </div>
+            <div class="field">
+              <label for="inMadMult">Peak Floor (×MAD)</label>
+              <input id="inMadMult" type="number" min="1" max="15" step="0.5" value="3.5" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <!-- Last Captured Result Inspector -->
+    <details id="captureBox" class="section-box">
+      <summary>Last Phone Capture (Crosshair &amp; Aligned Strip Crop)</summary>
+      <div class="section-body">
+        <fia-lfa-capture id="capturePlot" title="Captured Phone Strip" height="210" y-max="150" asinh-cofactor="5"></fia-lfa-capture>
+      </div>
+    </details>
+
+    <!-- Session History -->
+    <details id="historyBox" class="section-box" open>
+      <summary>Session Captures (<span id="historyCount">0</span>)</summary>
+      <div class="section-body">
+        <div class="history-head">
+          <span class="hint" style="margin:0;">Phone captures auto-copy to PC clipboard.</span>
+          <div style="display:flex;gap:5px;">
+            <button id="btnCopyAll" type="button" class="btn btn-sm" disabled>Copy All TSV</button>
+            <button id="btnClearHistory" type="button" class="btn btn-sm" disabled>Clear</button>
+          </div>
+        </div>
+        <div id="historyList" class="history-list">
+          <div class="hint" style="text-align:center;padding:8px 0;">Pair your phone and tap Capture to start.</div>
+        </div>
+      </div>
+    </details>
+  </div>
+
+  <!-- Vendored FiaPlot for Live & Captured Views -->
+  <script src="./vendor/fia/js/fia-plot.js"></script>
+
+  <!-- Shared Modules -->
+  <script src="../shared/js/qr-svg.js"></script>
+  <script src="../shared/js/p2p-link.js"></script>
+  <script src="../shared/js/hotkey-util.js"></script>
+  <script src="../shared/js/row-formatter.js"></script>
+  <script src="./js/panel-app.js"></script>
+</body>
+</html>

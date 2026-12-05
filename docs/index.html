@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FIA LFA Phone Reader — P2P Capture</title>
+  <link rel="stylesheet" href="./css/phone.css" />
+</head>
+<body>
+  <div class="phone-shell">
+    <header class="top-bar">
+      <div class="brand">FIA Phone Reader</div>
+      <div class="badges">
+        <span id="linkBadge" class="pill pill-warn">UNPAIRED</span>
+        <span id="stripBadge" class="pill">IDLE</span>
+        <span id="rollingBadge" class="pill">N=0/9</span>
+      </div>
+    </header>
+
+    <div id="toast" class="toast"></div>
+
+    <section class="card">
+      <div class="cam-row">
+        <select id="camSelect" title="Select rear or front camera">
+          <option value="">Rear Camera (Default)</option>
+        </select>
+        <button id="btnToggleCam" type="button" class="btn btn-primary">Start Cam</button>
+        <button id="btnPhoto" type="button" class="btn">Photo</button>
+        <input id="photoInput" type="file" accept="image/*" hidden />
+      </div>
+
+      <div class="stage">
+        <video id="videoEl" playsinline muted></video>
+        <canvas id="photoCanvas"></canvas>
+        <div id="overlayLayer" class="overlay-layer"></div>
+        <div id="stageCta" class="stage-cta">
+          <div style="font-size:13px;color:#cbd5e1;">
+            Runs <strong>fia WASM locally on your phone</strong> (zero video lag) and pushes captures to your PC clipboard over Wi-Fi.
+          </div>
+          <button id="btnHeroStart" type="button" class="btn btn-primary" style="padding:11px 18px;font-size:14px;">
+            Start Rear Camera
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <fia-lfa-plot id="livePlot" title="On-Phone Live Profile" height="190" y-max="150" asinh-cofactor="5"></fia-lfa-plot>
+  </div>
+
+  <!-- Sticky Bottom Capture Button -->
+  <div class="capture-dock">
+    <div class="capture-dock-inner">
+      <button id="btnCaptureSend" type="button" class="btn-big-capture" disabled>
+        CAPTURE → PC CLIPBOARD
+      </button>
+    </div>
+  </div>
+
+  <!-- Vendored C-Library-FastImageAnalysis SDK -->
+  <script src="./vendor/fia/js/fia-camera-source.js"></script>
+  <script src="./vendor/fia/js/fia-overlay.js"></script>
+  <script src="./vendor/fia/js/fia-plot.js"></script>
+  <script src="./vendor/fia/js/fia-stream.js"></script>
+
+  <!-- P2P WebRTC Link + Mobile Controller -->
+  <script src="./js/p2p-link.js"></script>
+  <script src="./js/phone-app.js"></script>
+</body>
+</html>
