@@ -309,21 +309,30 @@
     const pxOtherSide = sanitizeSpan(opts.pxOtherSide, DEFAULT_OPTIONS.pxOtherSide);
     const lineIds = resolveLineIds(packet, opts.lineIds);
 
-    const cols = [
-      // 1. Metadata & Quality (9 cols)
-      'CaptureID', 'Timestamp', 'Status', 'Rolling_N', 'Culled',
-      'Scale_px_mm', 'BG_Noise_MAD', 'Focus_Var', 'Glare_Frac',
-      // 2. Control Line C (6 cols)
-      'C_Peak', 'C_AUC_px', 'C_Peak_px', 'C_Left_px', 'C_Right_px', 'C_Peak_mm'
-    ];
+    const cols = [];
 
-    // 3. Test Line(s) (12 cols each)
+    // 1. Critical Quantitative KPIs FIRST (C_Peak, T_Peak, TC_Peak, C_AUC, T_AUC, TC_AUC)
+    cols.push('C_Peak');
+    for (const id of lineIds) {
+      cols.push(`${id}_Peak`, `${id}_TC_Peak_Ratio`);
+    }
+    cols.push('C_AUC_px');
+    for (const id of lineIds) {
+      cols.push(`${id}_AUC_px`, `${id}_TC_AUC_Ratio`);
+    }
+
+    // 2. Identity & Quality Metadata (9 cols)
+    cols.push(
+      'CaptureID', 'Timestamp', 'Status', 'Rolling_N', 'Culled',
+      'Scale_px_mm', 'BG_Noise_MAD', 'Focus_Var', 'Glare_Frac'
+    );
+
+    // 3. Control Feature Locations (4 cols)
+    cols.push('C_Peak_px', 'C_Left_px', 'C_Right_px', 'C_Peak_mm');
+
+    // 4. Test Line Feature Locations & Quality (8 cols each)
     for (const id of lineIds) {
       cols.push(
-        `${id}_Peak`,
-        `${id}_TC_Peak_Ratio`,
-        `${id}_AUC_px`,
-        `${id}_TC_AUC_Ratio`,
         `${id}_Peak_px`,
         `${id}_Expected_px`,
         `${id}_Left_px`,
@@ -335,10 +344,10 @@
       );
     }
 
-    // 4. Vector Span Metadata (3 cols)
+    // 5. Vector Span Metadata (3 cols)
     cols.push('Vec_Source', 'Px_Test_Side', 'Px_Other_Side');
 
-    // 5. Exact Raw Pixel Profile Columns (px_-pxTestSide .. px_0 .. px_+pxOtherSide)
+    // 6. Exact Raw Pixel Profile Columns (px_-pxTestSide .. px_0 .. px_+pxOtherSide)
     for (let k = -pxTestSide; k <= pxOtherSide; k++) {
       cols.push(k > 0 ? `px_+${k}` : `px_${k}`);
     }
@@ -370,7 +379,21 @@
     const cRangePx = geom ? rangeMmToPx(ctrl.left_x_mm, ctrl.right_x_mm, geom) : { leftPx: null, rightPx: null };
     const cPeakPx = geom ? mmToPx(ctrl.peak_x_mm ?? 0, geom) : 0;
 
-    const cols = [
+    const resolvedLines = lineIds.map((id, i) => lines.find((x) => x && x.id === id) || lines[i] || null);
+    const cols = [];
+
+    // 1. Critical Quantitative KPIs FIRST (C_Peak, T_Peak, TC_Peak, C_AUC, T_AUC, TC_AUC)
+    cols.push(fmtNum(ctrl.signal, dec));
+    for (const ln of resolvedLines) {
+      cols.push(ln ? fmtNum(ln.signal, dec) : '', ln ? fmtNum(ln.ratio_to_control, rDec) : '');
+    }
+    cols.push(fmtNum(ctrl.auc, 1));
+    for (const ln of resolvedLines) {
+      cols.push(ln ? fmtNum(ln.auc, 1) : '', ln ? fmtNum(ln.auc_ratio_to_control, rDec) : '');
+    }
+
+    // 2. Identity & Quality Metadata
+    cols.push(
       cleanCell(captureId),
       cleanCell(timestamp),
       cleanCell(statusStr),
@@ -379,22 +402,21 @@
       fmtNum(pose.px_per_mm, 2),
       fmtNum(qual.bg_noise_mad, 3),
       fmtNum(qual.focus_var, 1),
-      fmtNum(qual.glare_fraction, 4),
-      // Control line
-      fmtNum(ctrl.signal, dec),
-      fmtNum(ctrl.auc, 1),
+      fmtNum(qual.glare_fraction, 4)
+    );
+
+    // 3. Control Feature Locations
+    cols.push(
       fmtNum(cPeakPx, 1),
       fmtNum(cRangePx.leftPx, 1),
       fmtNum(cRangePx.rightPx, 1),
       fmtNum(ctrl.peak_x_mm ?? 0, 2)
-    ];
+    );
 
-    // Test line(s)
-    for (let i = 0; i < lineIds.length; i++) {
-      const id = lineIds[i];
-      const ln = lines.find((x) => x && x.id === id) || lines[i] || null;
+    // 4. Test Line Feature Locations & Quality
+    for (const ln of resolvedLines) {
       if (!ln) {
-        for (let j = 0; j < 12; j++) cols.push('');
+        for (let j = 0; j < 8; j++) cols.push('');
         continue;
       }
       const tRangePx = geom ? rangeMmToPx(ln.left_x_mm, ln.right_x_mm, geom) : { leftPx: null, rightPx: null };
@@ -404,10 +426,6 @@
       const tExpMmCanon = (geom && Number.isFinite(ln.expected_x_mm)) ? ln.expected_x_mm * geom.mmToCanonicalSign : ln.expected_x_mm;
 
       cols.push(
-        fmtNum(ln.signal, dec),
-        fmtNum(ln.ratio_to_control, rDec),
-        fmtNum(ln.auc, 1),
-        fmtNum(ln.auc_ratio_to_control, rDec),
         fmtNum(tPeakPx, 1),
         fmtNum(tExpPx, 1),
         fmtNum(tRangePx.leftPx, 1),
@@ -419,10 +437,10 @@
       );
     }
 
-    // Span metadata
+    // 5. Span metadata
     cols.push(cleanCell(slice.sourceKey), String(slice.pxTestSide), String(slice.pxOtherSide));
 
-    // Exact raw pixel vector values
+    // 6. Exact raw pixel vector values
     for (let i = 0; i < slice.values.length; i++) {
       const v = slice.values[i];
       cols.push(v === null ? '' : v.toFixed(dec));

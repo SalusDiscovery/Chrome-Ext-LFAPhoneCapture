@@ -39,7 +39,7 @@
       const c = ov.coords;
       const color = escAttr(ov.color || '#22c55e');
       const sw = Number.isFinite(ov.stroke_width) ? ov.stroke_width : 2;
-      const dash = ov.dashed ? ' stroke-dasharray="8 5"' : '';
+      const dash = ov.dashed ? ` stroke-dasharray="${Math.round(sw * 3)} ${Math.round(sw * 2)}"` : '';
       const role = escAttr(ov.role || '');
 
       let labelX = null;
@@ -128,7 +128,7 @@
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
       ctx.lineWidth = sw;
-      ctx.setLineDash(ov.dashed ? [8, 5] : []);
+      ctx.setLineDash(ov.dashed ? [Math.round(sw * 3), Math.round(sw * 2)] : []);
 
       let labelX = null;
       let labelY = null;
