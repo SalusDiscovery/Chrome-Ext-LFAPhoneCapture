@@ -80,6 +80,7 @@
   const DEFAULT_PHONE_URL = 'https://salusdiscovery.github.io/Chrome-Ext-LFAPhoneCapture/';
   const LEGACY_PLACEHOLDER_URL = 'https://jaywarrick.github.io/Chrome-Ext-LFAPhoneCapture/';
 
+  const ROOM_KEY = 'fia_phone_capture_room_v1';
   const state = {
     phoneBaseUrl: DEFAULT_PHONE_URL,
     signalServer: P2P.DEFAULT_SIGNAL_SERVER,
@@ -296,10 +297,38 @@
     return out;
   }
 
+  function saveRoomCreds(creds) {
+    try { localStorage.setItem(ROOM_KEY, JSON.stringify(creds)); } catch (_) {}
+    if (isExt && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ [ROOM_KEY]: creds });
+    }
+  }
+
+  function loadRoomCreds() {
+    return new Promise((resolve) => {
+      let found = null;
+      try {
+        const raw = localStorage.getItem(ROOM_KEY);
+        if (raw) found = JSON.parse(raw);
+      } catch (_) {}
+      if (isExt && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get([ROOM_KEY], (res) => {
+          resolve((res && res[ROOM_KEY]) || found);
+        });
+      } else {
+        resolve(found);
+      }
+    });
+  }
+
   // --- P2P Session Lifecycle ---
-  async function startNewPairingSession() {
+  async function startNewPairingSession(forceFresh) {
     if (link) link.close();
-    roomCreds = P2P.generateRoomCredentials();
+    const savedRoom = forceFresh ? null : await loadRoomCreds();
+    roomCreds = (savedRoom && savedRoom.roomId && savedRoom.keyB64)
+      ? savedRoom
+      : P2P.generateRoomCredentials();
+    saveRoomCreds(roomCreds);
     renderQr();
     setQrVisible(true);
 
@@ -520,7 +549,7 @@
   elBtnToggleQr.addEventListener('click', () => {
     setQrVisible(elQrBody.classList.contains('collapsed'));
   });
-  elBtnNewRoom.addEventListener('click', () => startNewPairingSession());
+  elBtnNewRoom.addEventListener('click', () => startNewPairingSession(true));
   elBtnCopyPairUrl.addEventListener('click', async () => {
     await writeClipboardLocal(currentPairingUrl);
     showToast(true, 'Phone pairing URL copied!');

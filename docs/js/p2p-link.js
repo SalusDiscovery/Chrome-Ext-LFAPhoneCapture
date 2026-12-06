@@ -2,17 +2,15 @@
  * p2p-link.js — Direct Local-WiFi WebRTC Peer-to-Peer DataChannel +
  * End-to-End AES-GCM Encrypted Relay Fallback for Chrome-Ext-LFAPhoneCapture.
  *
- * How it works:
- *   1. PC Side Panel generates a 128-bit random room ID + 128-bit AES-GCM key
- *      (key travels ONLY inside the QR URL's `#k=` fragment, never sent to HTTP servers).
- *   2. Phone scans QR code -> both peers open a short-lived WebSocket signaling channel
- *      (default: https://ntfy.sh, or any user-configured ntfy server) to exchange bundled
- *      WebRTC SDP Offer/Answer with local LAN ICE candidates.
- *   3. Once WebRTC RTCDataChannel opens, 100% of live LFA telemetry & capture packets
- *      flow directly Phone <-> PC over same-WiFi LAN (<15 ms, DTLS encrypted).
- *   4. If strict university/hospital Wi-Fi AP isolation blocks direct LAN P2P after 4.5 s,
- *      transport automatically falls back to E2E AES-GCM encrypted chunked relay over the
- *      signaling WebSocket so bench work never stalls!
+ * Key reliability guarantees:
+ *   1. ALL signaling messages (including large 4-6 KB WebRTC SDP Offers/Answers)
+ *      are automatically chunked to <= 2,200 chars BEFORE encryption so every ntfy.sh
+ *      POST stays safely under ntfy.sh's 4,096-byte inline text limit.
+ *   2. Phone retries `hello` every 2.5 s until paired; PC broadcasts `pc_ready` on WS
+ *      open so refreshing either side auto-reconnects without re-scanning the QR code.
+ *   3. Explicit `{ type, sdp }` serialization for full iOS Safari RTCSessionDescription compat.
+ *   4. Automatic fallback to E2E AES-128-GCM encrypted chunked relay after 4.5 s if strict
+ *      university/hospital Wi-Fi AP isolation blocks direct LAN WebRTC ICE.
  */
 (function(global) {
   'use strict';
@@ -117,7 +115,6 @@
     return JSON.parse(new TextDecoder().decode(plainBuf));
   }
 
-  // --- Chunking helper (transparent across WebRTC DataChannel & ntfy relay) ---
   function splitChunks(str, maxChunkChars, msgId) {
     if (str.length <= maxChunkChars) {
       return [{ _c: 1, id: msgId, i: 0, n: 1, p: str }];
@@ -152,8 +149,7 @@
         entry.parts[frame.i] = frame.p;
         entry.count++;
       }
-      // Prune stale incomplete messages (>30 s)
-      if (this.pending.size > 12) {
+      if (this.pending.size > 16) {
         const now = Date.now();
         for (const [k, v] of this.pending.entries()) {
           if (now - v.ts > 30000) this.pending.delete(k);
@@ -185,13 +181,10 @@
         if (pc.iceGatheringState === 'complete') finish();
       };
       pc.addEventListener('icegatheringstatechange', onState);
-      const timer = setTimeout(finish, timeoutMs || 1400);
+      const timer = setTimeout(finish, timeoutMs || 1200);
     });
   }
 
-  /**
-   * FIAP2PLink — Bidirectional P2P DataChannel with automatic encrypted relay fallback.
-   */
   class FIAP2PLink {
     constructor(opts) {
       this.role = opts.role; // 'pc' | 'phone'
@@ -209,9 +202,14 @@
       this.mode = 'disconnected'; // 'waiting' | 'connecting' | 'p2p' | 'relay' | 'disconnected'
       this.closed = false;
       this.fallbackTimer = null;
+      this.helloTimer = null;
+      this.helloAttempts = 0;
       this.msgSeq = 0;
+      this.sigSeq = 0;
       this.reassembler = new ChunkReassembler();
+      this.sigReassembler = new ChunkReassembler();
       this.seenPeer = false;
+      this.handshakeInProgress = false;
     }
 
     _setMode(mode, detail) {
@@ -222,7 +220,7 @@
     async start() {
       this.closed = false;
       this.cryptoKey = await importAesKey(this.keyB64);
-      this._setMode('waiting', 'Listening for peer...');
+      this._setMode('waiting', 'Connecting signaling channel...');
       this._connectSignalingWs();
     }
 
@@ -235,8 +233,7 @@
       return `${this.signalServer}/${encodeURIComponent(this.roomId)}`;
     }
 
-    async _postSignal(payload) {
-      const envelope = Object.assign({ from: this.peerId, role: this.role }, payload);
+    async _postRawEncrypted(envelope) {
       const body = await encryptJson(envelope, this.cryptoKey);
       const res = await fetch(this._postUrl(), {
         method: 'POST',
@@ -248,6 +245,57 @@
       }
     }
 
+    /**
+     * Send any signaling message safely under ntfy.sh's 4,096-byte text limit
+     * by automatically splitting large payloads (like 4-6 KB WebRTC SDPs) into
+     * 2,000-char encrypted chunks!
+     */
+    async _postSignal(payload) {
+      const rawJson = JSON.stringify(payload);
+      if (rawJson.length <= 2200) {
+        await this._postRawEncrypted(Object.assign({ from: this.peerId, role: this.role }, payload));
+        return;
+      }
+      const sigId = `s-${this.peerId}-${++this.sigSeq}`;
+      const frames = splitChunks(rawJson, 2000, sigId);
+      for (const f of frames) {
+        await this._postRawEncrypted({
+          from: this.peerId,
+          role: this.role,
+          sig: 'sig_chunk',
+          chunk: f
+        });
+      }
+    }
+
+    _startHelloLoop() {
+      this._stopHelloLoop();
+      this.helloAttempts = 0;
+      const sendHello = () => {
+        if (this.closed || this.mode === 'p2p' || this.mode === 'relay') {
+          this._stopHelloLoop();
+          return;
+        }
+        this.helloAttempts++;
+        this._setMode('connecting', `Looking for PC (try ${this.helloAttempts})...`);
+        this._postSignal({ sig: 'hello' }).catch((e) => {
+          this._setMode('disconnected', e.message);
+        });
+        if (this.helloAttempts >= 20) {
+          this._stopHelloLoop();
+        }
+      };
+      sendHello();
+      this.helloTimer = setInterval(sendHello, 2500);
+    }
+
+    _stopHelloLoop() {
+      if (this.helloTimer) {
+        clearInterval(this.helloTimer);
+        this.helloTimer = null;
+      }
+    }
+
     _connectSignalingWs() {
       if (this.closed) return;
       const ws = new WebSocket(this._wsUrl());
@@ -255,13 +303,11 @@
 
       ws.onopen = () => {
         if (this.role === 'phone') {
-          this._setMode('connecting', 'Pairing with PC...');
-          this._postSignal({ sig: 'hello' }).catch((e) => {
-            this._setMode('disconnected', e.message);
-          });
-          this._armRelayFallback();
+          this._startHelloLoop();
         } else {
           this._setMode('waiting', 'Scan QR code with phone');
+          // Notify any already-open phone page on this room to re-handshake immediately
+          this._postSignal({ sig: 'pc_ready' }).catch(() => {});
         }
       };
 
@@ -271,9 +317,19 @@
           if (!outer || outer.event !== 'message' || !outer.message) return;
           const msg = await decryptJson(outer.message, this.cryptoKey);
           if (!msg || msg.from === this.peerId) return;
+
+          if (msg.sig === 'sig_chunk' && msg.chunk) {
+            const fullStr = this.sigReassembler.push(msg.chunk);
+            if (fullStr !== null) {
+              const inner = JSON.parse(fullStr);
+              await this._handleSignal(inner);
+            }
+            return;
+          }
+
           await this._handleSignal(msg);
         } catch (_) {
-          // Ignore non-matching or undecryptable noise on topic
+          // Ignore non-matching or undecryptable noise
         }
       };
 
@@ -295,7 +351,8 @@
       this.fallbackTimer = setTimeout(() => {
         if (this.closed || this.mode === 'p2p') return;
         if (this.seenPeer) {
-          this._setMode('relay', 'Connected via E2E Encrypted Relay (Wi-Fi AP isolation fallback)');
+          this._stopHelloLoop();
+          this._setMode('relay', 'Connected via E2E Encrypted Relay');
           this._postSignal({ sig: 'relay_ready' }).catch(() => {});
         }
       }, 4500);
@@ -304,17 +361,40 @@
     async _handleSignal(msg) {
       this.seenPeer = true;
 
+      if (msg.sig === 'pc_ready' && this.role === 'phone') {
+        if (this.mode !== 'p2p' && this.mode !== 'relay') {
+          this._startHelloLoop();
+        }
+        return;
+      }
+
       if (msg.sig === 'hello' && this.role === 'pc') {
+        if (this.mode === 'p2p') return;
+        if (this.handshakeInProgress) return;
+        this.handshakeInProgress = true;
         this._setMode('connecting', 'Phone found — opening P2P Wi-Fi link...');
         this._armRelayFallback();
-        await this._createOffer();
+        try {
+          await this._createOffer();
+        } catch (e) {
+          this._setMode('relay', 'P2P unavailable — using E2E Relay');
+          this._postSignal({ sig: 'relay_ready' }).catch(() => {});
+        } finally {
+          setTimeout(() => { this.handshakeInProgress = false; }, 2500);
+        }
         return;
       }
 
       if (msg.sig === 'offer' && this.role === 'phone') {
-        this._setMode('connecting', 'PC found — opening P2P Wi-Fi link...');
+        this._stopHelloLoop();
+        this._setMode('connecting', 'PC found — establishing P2P Wi-Fi...');
         this._armRelayFallback();
-        await this._acceptOffer(msg.sdp);
+        try {
+          await this._acceptOffer(msg.sdp);
+        } catch (e) {
+          this._setMode('relay', 'P2P unavailable — using E2E Relay');
+          this._postSignal({ sig: 'relay_ready' }).catch(() => {});
+        }
         return;
       }
 
@@ -326,12 +406,14 @@
       }
 
       if (msg.sig === 'relay_ready' && this.mode !== 'p2p') {
+        this._stopHelloLoop();
         clearTimeout(this.fallbackTimer);
         this._setMode('relay', 'Connected via E2E Encrypted Relay');
         return;
       }
 
       if (msg.sig === 'relay_chunk') {
+        this._stopHelloLoop();
         if (this.mode !== 'p2p' && this.mode !== 'relay') {
           this._setMode('relay', 'Connected via E2E Encrypted Relay');
         }
@@ -358,12 +440,14 @@
     _wireDataChannel(dc) {
       this.dc = dc;
       dc.onopen = () => {
+        this._stopHelloLoop();
         clearTimeout(this.fallbackTimer);
         this._setMode('p2p', 'Direct P2P Wi-Fi Connected');
       };
       dc.onclose = () => {
         if (!this.closed) {
-          this._setMode('waiting', 'Phone disconnected — ready to reconnect');
+          this._setMode('waiting', 'Peer disconnected — ready to reconnect');
+          if (this.role === 'phone') this._startHelloLoop();
         }
       };
       dc.onmessage = (ev) => {
@@ -383,6 +467,7 @@
       this._teardownPc();
       if (typeof RTCPeerConnection === 'undefined') {
         this._setMode('relay', 'WebRTC unavailable — using E2E Relay');
+        await this._postSignal({ sig: 'relay_ready' });
         return;
       }
       const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
@@ -392,14 +477,16 @@
 
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
-      await waitIceGatheringComplete(pc, 1500);
-      await this._postSignal({ sig: 'offer', sdp: pc.localDescription });
+      await waitIceGatheringComplete(pc, 1200);
+      const desc = pc.localDescription;
+      await this._postSignal({ sig: 'offer', sdp: { type: desc.type, sdp: desc.sdp } });
     }
 
     async _acceptOffer(remoteSdp) {
       this._teardownPc();
       if (typeof RTCPeerConnection === 'undefined') {
         this._setMode('relay', 'WebRTC unavailable — using E2E Relay');
+        await this._postSignal({ sig: 'relay_ready' });
         return;
       }
       const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
@@ -409,14 +496,11 @@
       await pc.setRemoteDescription(new RTCSessionDescription(remoteSdp));
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      await waitIceGatheringComplete(pc, 1500);
-      await this._postSignal({ sig: 'answer', sdp: pc.localDescription });
+      await waitIceGatheringComplete(pc, 1200);
+      const desc = pc.localDescription;
+      await this._postSignal({ sig: 'answer', sdp: { type: desc.type, sdp: desc.sdp } });
     }
 
-    /**
-     * Send any JSON object to the peer (automatically chunked & routed over
-     * direct P2P WebRTC DataChannel when open, or E2E encrypted relay fallback).
-     */
     async send(obj) {
       const jsonStr = JSON.stringify(obj);
       const msgId = `${this.peerId}-${++this.msgSeq}`;
@@ -430,10 +514,14 @@
       }
 
       if (this.mode === 'relay') {
-        // Keep each encrypted ntfy POST comfortably under 4 KB
-        const frames = splitChunks(jsonStr, 2200, msgId);
+        const frames = splitChunks(jsonStr, 2000, msgId);
         for (const f of frames) {
-          await this._postSignal({ sig: 'relay_chunk', chunk: f });
+          await this._postRawEncrypted({
+            from: this.peerId,
+            role: this.role,
+            sig: 'relay_chunk',
+            chunk: f
+          });
         }
         return 'relay';
       }
@@ -443,6 +531,7 @@
 
     close() {
       this.closed = true;
+      this._stopHelloLoop();
       clearTimeout(this.fallbackTimer);
       this._teardownPc();
       if (this.ws) {

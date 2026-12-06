@@ -370,11 +370,16 @@
         } else if (mode === 'connecting') {
           elLinkBadge.textContent = 'PAIRING...';
           elLinkBadge.className = 'pill pill-warn';
+          if (detail) elBtnCaptureSend.textContent = detail.toUpperCase();
         } else {
           elLinkBadge.textContent = 'OFFLINE';
           elLinkBadge.className = 'pill pill-warn';
+          if (detail) showToast(false, detail);
         }
         updateCaptureButtonState();
+        if (mode === 'connecting' && detail) {
+          elBtnCaptureSend.textContent = detail;
+        }
       },
       onMessage: async (msg) => {
         if (!msg || !msg.type) return;
