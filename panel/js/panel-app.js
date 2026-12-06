@@ -163,7 +163,9 @@
       const apply = (s) => {
         if (!s) return;
         if (s.phoneBaseUrl && s.phoneBaseUrl !== LEGACY_PLACEHOLDER_URL) state.phoneBaseUrl = s.phoneBaseUrl;
-        if (s.signalServer) state.signalServer = s.signalServer;
+        if (s.signalServer && s.signalServer !== P2P.LEGACY_NTFY_SERVER && s.signalServer !== 'https://ntfy.sh/') {
+          state.signalServer = s.signalServer;
+        }
         if (s.hotkey) state.hotkey = s.hotkey;
         if (Number.isFinite(s.pxTestSide)) state.pxTestSide = s.pxTestSide;
         if (Number.isFinite(s.pxOtherSide)) state.pxOtherSide = s.pxOtherSide;

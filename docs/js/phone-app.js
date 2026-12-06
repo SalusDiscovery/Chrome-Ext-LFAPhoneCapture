@@ -209,10 +209,11 @@
     elLivePlot.update(packet, vectors, liveCrop);
     updateCaptureButtonState();
 
-    // Stream lightweight live telemetry to PC Side Panel (~4 Hz over P2P, ~1 Hz over Relay)
-    if (isLinkReady()) {
+    // Stream lightweight live telemetry to PC Side Panel (~4 Hz over P2P, ~1.2 Hz over MQTT WSS relay;
+    // skip continuous telemetry over legacy HTTP ntfy relay to avoid 429 rate limits).
+    if (isLinkReady() && (link.mode === 'p2p' || link._useMqtt())) {
       const now = performance.now();
-      const interval = link.mode === 'p2p' ? 250 : 1200;
+      const interval = link.mode === 'p2p' ? 250 : 800;
       if (now - lastTelemetryMs >= interval) {
         lastTelemetryMs = now;
         const compactPkt = {
@@ -221,7 +222,7 @@
           status: packet.status,
           data: packet.data
         };
-        const previewVecs = (link.mode === 'p2p' && vectors) ? {
+        const previewVecs = vectors ? {
           x_mm: downsampleArray(vectors.x_mm, 120),
           sig_rel: downsampleArray(vectors.sig_rel, 120),
           smooth: downsampleArray(vectors.smooth, 120)

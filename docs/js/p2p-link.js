@@ -15,11 +15,78 @@
 (function(global) {
   'use strict';
 
-  const DEFAULT_SIGNAL_SERVER = 'https://ntfy.sh';
+  const DEFAULT_SIGNAL_SERVER = 'wss://broker.emqx.io:8084/mqtt';
+  const LEGACY_NTFY_SERVER = 'https://ntfy.sh';
   const STUN_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' }
   ];
+
+  // --- Minimal Pure-JS MQTT 3.1.1 Over WebSocket Codec (Zero Dependencies, Zero HTTP 429s) ---
+  function utf8Encode(str) {
+    return new TextEncoder().encode(str);
+  }
+  function utf8Decode(bytes) {
+    return new TextDecoder().decode(bytes);
+  }
+  function mqttEncodeVarInt(n) {
+    const out = [];
+    let x = n;
+    do {
+      let b = x % 128;
+      x = Math.floor(x / 128);
+      if (x > 0) b |= 0x80;
+      out.push(b);
+    } while (x > 0);
+    return out;
+  }
+  function mqttDecodeVarInt(buf, offset) {
+    let mult = 1, value = 0, i = offset;
+    while (i < buf.length && i < offset + 4) {
+      const b = buf[i++];
+      value += (b & 0x7f) * mult;
+      if ((b & 0x80) === 0) return { value, bytesRead: i - offset };
+      mult *= 128;
+    }
+    return null;
+  }
+  function mqttEncodeStr(str) {
+    const b = utf8Encode(str);
+    const out = new Uint8Array(2 + b.length);
+    out[0] = (b.length >> 8) & 0xff;
+    out[1] = b.length & 0xff;
+    out.set(b, 2);
+    return out;
+  }
+  function mqttBuildPacket(headerByte, chunks) {
+    let bodyLen = 0;
+    for (const c of chunks) bodyLen += c.length;
+    const rl = mqttEncodeVarInt(bodyLen);
+    const pkt = new Uint8Array(1 + rl.length + bodyLen);
+    pkt[0] = headerByte;
+    pkt.set(rl, 1);
+    let pos = 1 + rl.length;
+    for (const c of chunks) {
+      pkt.set(c, pos);
+      pos += c.length;
+    }
+    return pkt;
+  }
+  function mqttConnectPacket(clientId, keepAliveSec) {
+    const ka = keepAliveSec || 30;
+    const vh = new Uint8Array([0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02, (ka >> 8) & 0xff, ka & 0xff]);
+    return mqttBuildPacket(0x10, [vh, mqttEncodeStr(clientId)]);
+  }
+  function mqttSubscribePacket(pktId, topic) {
+    const vh = new Uint8Array([(pktId >> 8) & 0xff, pktId & 0xff]);
+    return mqttBuildPacket(0x82, [vh, mqttEncodeStr(topic), new Uint8Array([0x00])]);
+  }
+  function mqttPublishPacket(topic, payloadStr) {
+    return mqttBuildPacket(0x30, [mqttEncodeStr(topic), utf8Encode(payloadStr)]);
+  }
+  function isMqttUrl(url) {
+    return /^wss?:\/\//i.test(String(url || '').trim());
+  }
 
   // --- Crypto & Random Utilities (Web Crypto API) ---
   function randomBytes(n) {
@@ -203,14 +270,26 @@
       this.closed = false;
       this.fallbackTimer = null;
       this.helloTimer = null;
+      this.pingTimer = null;
       this.helloAttempts = 0;
       this.msgSeq = 0;
       this.sigSeq = 0;
+      this.mqttConnected = false;
+      this.mqttBuf = new Uint8Array(0);
+      this.mqttOutQueue = [];
       this.reassembler = new ChunkReassembler();
       this.sigReassembler = new ChunkReassembler();
       this.seenPeer = false;
       this.remotePeerId = null;
       this.handshakeInProgress = false;
+    }
+
+    _useMqtt() {
+      return isMqttUrl(this.signalServer);
+    }
+
+    _mqttTopic() {
+      return `fia-lfa/v1/${this.roomId}`;
     }
 
     _setMode(mode, detail) {
@@ -236,6 +315,16 @@
 
     async _postRawEncrypted(envelope) {
       const body = await encryptJson(envelope, this.cryptoKey);
+      if (this._useMqtt()) {
+        const pkt = mqttPublishPacket(this._mqttTopic(), body);
+        if (this.ws && this.ws.readyState === 1 && this.mqttConnected) {
+          this.ws.send(pkt);
+        } else {
+          this.mqttOutQueue.push(pkt);
+          if (this.mqttOutQueue.length > 24) this.mqttOutQueue.shift();
+        }
+        return;
+      }
       const res = await fetch(this._postUrl(), {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
@@ -247,11 +336,14 @@
     }
 
     /**
-     * Send any signaling message safely under ntfy.sh's 4,096-byte text limit
-     * by automatically splitting large payloads (like 4-6 KB WebRTC SDPs) into
-     * 2,000-char encrypted chunks!
+     * Send any signaling message safely over MQTT WSS (single frame up to 64 KB, zero 429s)
+     * or chunked <= 2,000 chars over legacy ntfy.sh HTTP POST.
      */
     async _postSignal(payload) {
+      if (this._useMqtt()) {
+        await this._postRawEncrypted(Object.assign({ from: this.peerId, role: this.role }, payload));
+        return;
+      }
       const rawJson = JSON.stringify(payload);
       if (rawJson.length <= 2200) {
         await this._postRawEncrypted(Object.assign({ from: this.peerId, role: this.role }, payload));
@@ -296,47 +388,129 @@
       }
     }
 
+    async _onEncryptedWireText(encStr) {
+      try {
+        const msg = await decryptJson(encStr, this.cryptoKey);
+        if (!msg || msg.from === this.peerId) return;
+
+        if (msg.sig === 'sig_chunk' && msg.chunk) {
+          const fullStr = this.sigReassembler.push(msg.chunk);
+          if (fullStr !== null) {
+            const inner = JSON.parse(fullStr);
+            inner.from = msg.from;
+            inner.role = msg.role;
+            await this._handleSignal(inner);
+          }
+          return;
+        }
+
+        await this._handleSignal(msg);
+      } catch (_) {
+        // Ignore non-matching or undecryptable noise
+      }
+    }
+
+    _onSignalingReady() {
+      if (this.role === 'phone') {
+        if (this.mode !== 'p2p' && this.mode !== 'relay') {
+          this._startHelloLoop();
+        }
+      } else {
+        if (this.mode !== 'p2p' && this.mode !== 'relay') {
+          this._setMode('waiting', 'Scan QR code with phone');
+        }
+        // Notify any already-open phone page on this room to re-handshake immediately
+        this._postSignal({ sig: 'pc_ready' }).catch(() => {});
+      }
+    }
+
+    async _drainMqttBuffer() {
+      while (this.mqttBuf.length >= 2) {
+        const rl = mqttDecodeVarInt(this.mqttBuf, 1);
+        if (!rl) return;
+        const totalLen = 1 + rl.bytesRead + rl.value;
+        if (this.mqttBuf.length < totalLen) return;
+        const pkt = this.mqttBuf.subarray(0, totalLen);
+        this.mqttBuf = this.mqttBuf.slice(totalLen);
+
+        const b0 = pkt[0];
+        const pktType = b0 >> 4;
+        if (pktType === 2) {
+          // CONNACK
+          if (pkt.length >= 4 && pkt[3] === 0x00) {
+            this.mqttConnected = true;
+            this.ws.send(mqttSubscribePacket(1, this._mqttTopic()));
+            while (this.mqttOutQueue.length > 0 && this.ws && this.ws.readyState === 1) {
+              this.ws.send(this.mqttOutQueue.shift());
+            }
+            this._onSignalingReady();
+          }
+        } else if (pktType === 3) {
+          // PUBLISH
+          const qos = (b0 >> 1) & 0x03;
+          let pos = 1 + rl.bytesRead;
+          if (pos + 2 <= totalLen) {
+            const topicLen = (pkt[pos] << 8) | pkt[pos + 1];
+            pos += 2 + topicLen;
+            if (qos > 0) pos += 2;
+            if (pos <= totalLen) {
+              const payloadStr = utf8Decode(pkt.subarray(pos, totalLen));
+              await this._onEncryptedWireText(payloadStr);
+            }
+          }
+        }
+      }
+    }
+
     _connectSignalingWs() {
       if (this.closed) return;
-      const ws = new WebSocket(this._wsUrl());
+      clearInterval(this.pingTimer);
+      this.mqttConnected = false;
+      this.mqttBuf = new Uint8Array(0);
+
+      const useMqtt = this._useMqtt();
+      const ws = useMqtt
+        ? new WebSocket(this.signalServer, 'mqtt')
+        : new WebSocket(this._wsUrl());
+      if (useMqtt) ws.binaryType = 'arraybuffer';
       this.ws = ws;
 
       ws.onopen = () => {
-        if (this.role === 'phone') {
-          if (this.mode !== 'p2p' && this.mode !== 'relay') {
-            this._startHelloLoop();
-          }
+        if (useMqtt) {
+          const cid = `fia-${this.peerId}-${Math.random().toString(36).slice(2, 6)}`;
+          ws.send(mqttConnectPacket(cid, 30));
+          this.pingTimer = setInterval(() => {
+            if (this.ws === ws && ws.readyState === 1 && this.mqttConnected) {
+              try { ws.send(new Uint8Array([0xc0, 0x00])); } catch (_) {}
+            }
+          }, 22000);
         } else {
-          if (this.mode !== 'p2p' && this.mode !== 'relay') {
-            this._setMode('waiting', 'Scan QR code with phone');
-          }
-          // Notify any already-open phone page on this room to re-handshake immediately
-          this._postSignal({ sig: 'pc_ready' }).catch(() => {});
+          this._onSignalingReady();
         }
       };
 
       ws.onmessage = async (ev) => {
+        if (useMqtt) {
+          let bytes;
+          if (ev.data instanceof ArrayBuffer) {
+            bytes = new Uint8Array(ev.data);
+          } else if (typeof Blob !== 'undefined' && ev.data instanceof Blob) {
+            bytes = new Uint8Array(await ev.data.arrayBuffer());
+          } else {
+            return;
+          }
+          const merged = new Uint8Array(this.mqttBuf.length + bytes.length);
+          merged.set(this.mqttBuf, 0);
+          merged.set(bytes, this.mqttBuf.length);
+          this.mqttBuf = merged;
+          await this._drainMqttBuffer();
+          return;
+        }
         try {
           const outer = JSON.parse(ev.data);
           if (!outer || outer.event !== 'message' || !outer.message) return;
-          const msg = await decryptJson(outer.message, this.cryptoKey);
-          if (!msg || msg.from === this.peerId) return;
-
-          if (msg.sig === 'sig_chunk' && msg.chunk) {
-            const fullStr = this.sigReassembler.push(msg.chunk);
-            if (fullStr !== null) {
-              const inner = JSON.parse(fullStr);
-              inner.from = msg.from;
-              inner.role = msg.role;
-              await this._handleSignal(inner);
-            }
-            return;
-          }
-
-          await this._handleSignal(msg);
-        } catch (_) {
-          // Ignore non-matching or undecryptable noise
-        }
+          await this._onEncryptedWireText(outer.message);
+        } catch (_) {}
       };
 
       ws.onerror = () => {
@@ -346,6 +520,8 @@
       };
 
       ws.onclose = () => {
+        clearInterval(this.pingTimer);
+        this.mqttConnected = false;
         // Always keep signaling WS alive (even during P2P) so reloading the phone
         // immediately reaches the PC without requiring a PC side-panel refresh!
         if (!this.closed) {
@@ -569,7 +745,8 @@
       }
 
       if (this.mode === 'relay') {
-        const frames = splitChunks(jsonStr, 2000, msgId);
+        const chunkLimit = this._useMqtt() ? 48000 : 2000;
+        const frames = splitChunks(jsonStr, chunkLimit, msgId);
         for (const f of frames) {
           await this._postRawEncrypted({
             from: this.peerId,
@@ -588,6 +765,7 @@
       this.closed = true;
       this._stopHelloLoop();
       clearTimeout(this.fallbackTimer);
+      clearInterval(this.pingTimer);
       this._teardownPc();
       if (this.ws) {
         try { this.ws.close(); } catch (_) {}
@@ -599,6 +777,7 @@
 
   const api = {
     DEFAULT_SIGNAL_SERVER,
+    LEGACY_NTFY_SERVER,
     generateRoomCredentials,
     buildPairingUrl,
     parsePairingUrl,
