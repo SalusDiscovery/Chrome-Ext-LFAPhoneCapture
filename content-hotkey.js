@@ -218,105 +218,17 @@
     };
   }
 
-  /**
-   * Directly insert a captured TSV/HTML row into Google Sheets at the currently selected cell
-   * by dispatching a native ClipboardEvent('paste') into Google Sheets' event target iframe
-   * (docs-texteventtarget-iframe), then verifying via #t-name-box and optionally advancing
-   * down one row (ArrowDown) for hands-free sequential acquisition!
-   */
-  async function autoInsertIntoGoogleSheets(tsv, html, autoAdvance) {
-    if (location.hostname !== 'docs.google.com' || !/\/spreadsheets/.test(location.pathname)) {
-      return { inserted: false, reason: 'not_google_sheets' };
-    }
-    if (isActivelyTypingText()) {
-      return { inserted: false, reason: 'editing_cell' };
-    }
-
-    const iframe = document.querySelector('iframe.docs-texteventtarget-iframe');
-    let target = null;
-    try {
-      if (iframe && iframe.contentDocument) {
-        target = iframe.contentDocument.querySelector('[contenteditable="true"]') || iframe.contentDocument.body;
-      }
-    } catch (_) {}
-    if (!target) {
-      target = document.querySelector('.cell-input') || document.activeElement;
-    }
-    if (!target) {
-      return { inserted: false, reason: 'no_target' };
-    }
-
-    const startCell = readNameBoxValue();
-
-    try {
-      const dt = new DataTransfer();
-      if (html) dt.setData('text/html', html);
-      dt.setData('text/plain', tsv);
-
-      // Focus Sheets' hidden input target so its paste listener is active even when Side Panel had focus
-      try { target.focus({ preventScroll: true }); } catch (_) {}
-
-      const pasteEv = new ClipboardEvent('paste', {
-        bubbles: true,
-        cancelable: true,
-        clipboardData: dt
-      });
-      target.dispatchEvent(pasteEv);
-
-      // Wait briefly for Google Sheets to apply the multi-column paste (Name Box expands e.g. A2 -> A2:IG2)
-      await new Promise((r) => setTimeout(r, 140));
-      const afterPasteCell = readNameBoxValue();
-      const rangeExpanded = Boolean(afterPasteCell && afterPasteCell.includes(':'));
-      const cellChanged = Boolean(afterPasteCell && startCell && afterPasteCell !== startCell);
-      const inserted = rangeExpanded || cellChanged;
-
-      let nextCell = afterPasteCell || startCell;
-      if (inserted && autoAdvance) {
-        const downOpts = {
-          key: 'ArrowDown',
-          code: 'ArrowDown',
-          keyCode: 40,
-          which: 40,
-          bubbles: true,
-          cancelable: true
-        };
-        target.dispatchEvent(new KeyboardEvent('keydown', downOpts));
-        target.dispatchEvent(new KeyboardEvent('keyup', downOpts));
-        await new Promise((r) => setTimeout(r, 90));
-        nextCell = readNameBoxValue() || nextCell;
-      }
-
-      return { inserted, startCell, afterPasteCell, nextCell };
-    } catch (err) {
-      return { inserted: false, reason: err.message || 'dispatch_failed' };
-    }
-  }
-
   if (chrome && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (!msg) return;
       if (msg.type === 'FIA_SHOW_TOAST') {
         showCornerToast(Boolean(msg.ok), msg.text || '');
       } else if (msg.type === 'FIA_WRITE_CLIPBOARD_AND_TOAST') {
-        if (window.top !== window) {
-          if (document.hasFocus() && msg.tsv) writeClipboardInFocusedTab(msg.tsv, msg.html || '');
-          return;
+        if (document.hasFocus() || window.top === window) {
+          if (msg.tsv) writeClipboardInFocusedTab(msg.tsv, msg.html || '');
         }
-        (async () => {
-          if (msg.tsv) {
-            await writeClipboardInFocusedTab(msg.tsv, msg.html || '');
-          }
-          let insertRes = { inserted: false };
-          if (msg.autoInsert && msg.tsv) {
-            insertRes = await autoInsertIntoGoogleSheets(msg.tsv, msg.html || '', Boolean(msg.autoAdvance));
-          }
-          const toastText = insertRes.inserted
-            ? `✓ Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} (also copied)`
-            : (msg.text || '');
-          showCornerToast(Boolean(msg.ok), toastText);
-          sendResponse({ ok: true, ...insertRes });
-        })();
-        return true; // Async sendResponse
+        showCornerToast(Boolean(msg.ok), msg.text || '');
+        sendResponse({ ok: true });
       } else if (msg.type === 'FIA_GET_SHEET_CURSOR') {
         if (window.top !== window) return;
         sendResponse(readGoogleSheetCursor());
