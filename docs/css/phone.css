@@ -28,83 +28,107 @@ html, body {
   max-width: 540px;
   margin: 0 auto;
   min-height: 100dvh;
-  padding: 8px 10px 96px;
+  padding: 6px 8px 86px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
+/* Strict fixed-height single-line header — NEVER wraps or resizes */
 .top-bar {
+  height: 36px;
+  flex-shrink: 0;
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 7px 10px;
+  gap: 8px;
+  padding: 0 10px;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 9px;
+  overflow: hidden;
 }
 
-.brand { font-weight: 700; font-size: 14px; }
-
-.badges { display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end; }
-.pill {
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 11px;
+.brand {
   font-weight: 700;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.link-pill {
+  flex-shrink: 0;
+  min-width: 72px;
+  text-align: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
   background: #1e293b;
   color: #cbd5e1;
   border: 1px solid transparent;
 }
-.pill-p2p { background: var(--ok-bg); color: #86efac; border-color: #10b981; }
-.pill-relay { background: #0c4a6e; color: #7dd3fc; border-color: #0284c7; }
-.pill-warn { background: var(--warn-bg); color: #fde68a; border-color: #f59e0b; }
+.link-pill.pill-p2p { background: var(--ok-bg); color: #86efac; border-color: #10b981; }
+.link-pill.pill-relay { background: #0c4a6e; color: #7dd3fc; border-color: #0284c7; }
+.link-pill.pill-warn { background: var(--warn-bg); color: #fde68a; border-color: #f59e0b; }
 
 .card {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 8px;
+  padding: 7px;
+  flex-shrink: 0;
 }
 
+/* Fixed single-row camera + guide control bar */
 .cam-row {
+  height: 32px;
   display: flex;
-  gap: 6px;
+  flex-wrap: nowrap;
+  gap: 5px;
   align-items: center;
-  margin-bottom: 7px;
+  margin-bottom: 6px;
 }
+
 .cam-row select {
   flex: 1;
+  min-width: 0;
+  height: 32px;
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border-hi);
   border-radius: 7px;
-  padding: 6px 8px;
-  font-size: 12px;
+  padding: 0 6px;
+  font-size: 11.5px;
 }
 
 .btn {
+  height: 32px;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  padding: 7px 12px;
-  border-radius: 8px;
+  gap: 4px;
+  padding: 0 9px;
+  border-radius: 7px;
   border: 1px solid var(--border-hi);
   background: #1e293b;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: 11.5px;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
 }
 .btn-primary { background: var(--accent); border-color: #38bdf8; color: #fff; }
+.btn-guide { background: #1e1b4b; border-color: #6366f1; color: #e0e7ff; min-width: 78px; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
+/* Strictly fixed-height video frame so plot never jumps */
 .stage {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 3;
+  height: 240px;
   background: #000;
   border-radius: 8px;
   overflow: hidden;
@@ -121,9 +145,46 @@ html, body {
 .stage canvas#photoCanvas { display: none; }
 .stage .overlay-layer { position: absolute; inset: 0; pointer-events: none; }
 
+/* Single compact overlaid message badge in the top-left corner of the video feed */
+.video-corner-msg {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  z-index: 12;
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  background: rgba(15, 23, 42, 0.82);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  backdrop-filter: blur(4px);
+}
+.video-corner-msg.msg-ok {
+  background: rgba(6, 78, 59, 0.90);
+  color: #a7f3d0;
+  border-color: #34d399;
+}
+.video-corner-msg.msg-track {
+  background: rgba(12, 74, 110, 0.88);
+  color: #bae6fd;
+  border-color: #38bdf8;
+}
+.video-corner-msg.msg-warn {
+  background: rgba(120, 53, 15, 0.90);
+  color: #fde68a;
+  border-color: #fbbf24;
+}
+
 .stage-cta {
   position: absolute;
   inset: 0;
+  z-index: 8;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -134,17 +195,11 @@ html, body {
   text-align: center;
 }
 
-.toast {
-  display: none;
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  text-align: center;
+/* Lock plot container height strictly so zero reflow ever happens */
+.plot-fixed-wrap {
+  flex-shrink: 0;
+  width: 100%;
 }
-.toast.show { display: block; }
-.toast-ok { background: var(--ok-bg); border: 1px solid #10b981; color: #a7f3d0; }
-.toast-warn { background: var(--warn-bg); border: 1px solid #f59e0b; color: #fde68a; }
 
 /* Sticky Thumb-Friendly Capture Dock */
 .capture-dock {
@@ -152,10 +207,11 @@ html, body {
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(2, 6, 23, 0.94);
+  z-index: 20;
+  background: rgba(2, 6, 23, 0.95);
   backdrop-filter: blur(8px);
   border-top: 1px solid var(--border);
-  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
 .capture-dock-inner {
@@ -168,14 +224,18 @@ html, body {
 
 .btn-big-capture {
   flex: 1;
-  padding: 14px 16px;
-  border-radius: 12px;
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 11px;
   border: 2px solid #475569;
   background: #1e293b;
   color: #f8fafc;
-  font-size: 15px;
+  font-size: 14.5px;
   font-weight: 800;
   letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
 }
@@ -183,7 +243,7 @@ html, body {
 .btn-big-capture.ready-lock {
   background: linear-gradient(180deg, #10b981, #059669);
   border-color: #6ee7b7;
-  box-shadow: 0 0 18px rgba(16, 185, 129, 0.45);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.45);
 }
 
 .btn-big-capture:active { transform: scale(0.98); }

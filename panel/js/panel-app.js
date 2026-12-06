@@ -397,6 +397,14 @@
       return;
     }
 
+    if (msg.type === 'phone_guide_changed' && msg.guide_orientation) {
+      state.lfaConfig.guide_orientation = msg.guide_orientation;
+      state.lfaConfig.registration_mode = msg.guide_orientation === 'auto' ? 'auto_strip' : 'guide_assisted';
+      elSelGuide.value = msg.guide_orientation;
+      saveSettings();
+      return;
+    }
+
     if (msg.type === 'capture_rejected') {
       playChime(false);
       const reason = msg.reason || 'Phone strip not LOCKED yet.';

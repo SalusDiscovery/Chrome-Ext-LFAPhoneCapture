@@ -8,23 +8,21 @@
 </head>
 <body>
   <div class="phone-shell">
+    <!-- Fixed single-line header (never resizes or wraps) -->
     <header class="top-bar">
       <div class="brand">FIA Phone Reader</div>
-      <div class="badges">
-        <span id="linkBadge" class="pill pill-warn">UNPAIRED</span>
-        <span id="stripBadge" class="pill">IDLE</span>
-        <span id="rollingBadge" class="pill">N=0/9</span>
-      </div>
+      <span id="linkBadge" class="link-pill pill-warn">PAIRING</span>
     </header>
-
-    <div id="toast" class="toast"></div>
 
     <section class="card">
       <div class="cam-row">
         <select id="camSelect" title="Select rear or front camera">
-          <option value="">Rear Camera (Default)</option>
+          <option value="">Rear Camera</option>
         </select>
-        <button id="btnToggleCam" type="button" class="btn btn-primary">Start Cam</button>
+        <button id="btnGuideToggle" type="button" class="btn btn-guide" title="Switch guide: Landscape / Portrait / Auto">
+          ⇄ Land
+        </button>
+        <button id="btnToggleCam" type="button" class="btn btn-primary">Start</button>
         <button id="btnPhoto" type="button" class="btn">Photo</button>
         <input id="photoInput" type="file" accept="image/*" hidden />
       </div>
@@ -33,18 +31,22 @@
         <video id="videoEl" playsinline muted></video>
         <canvas id="photoCanvas"></canvas>
         <div id="overlayLayer" class="overlay-layer"></div>
+        <!-- Single non-jittering message overlay in the top-left corner of the video feed -->
+        <div id="videoCornerMsg" class="video-corner-msg">Ready — start camera</div>
         <div id="stageCta" class="stage-cta">
-          <div style="font-size:13px;color:#cbd5e1;">
-            Runs <strong>fia WASM locally on your phone</strong> (zero video lag) and pushes captures to your PC clipboard over Wi-Fi.
+          <div style="font-size:12.5px;color:#cbd5e1;">
+            Runs <strong>fia WASM locally on your phone</strong> and pushes captures directly to your PC clipboard.
           </div>
-          <button id="btnHeroStart" type="button" class="btn btn-primary" style="padding:11px 18px;font-size:14px;">
+          <button id="btnHeroStart" type="button" class="btn btn-primary" style="height:40px;padding:0 18px;font-size:14px;">
             Start Rear Camera
           </button>
         </div>
       </div>
     </section>
 
-    <fia-lfa-plot id="livePlot" title="On-Phone Live Profile" height="190" y-max="150" asinh-cofactor="5"></fia-lfa-plot>
+    <div class="plot-fixed-wrap">
+      <fia-lfa-plot id="livePlot" title="Profile" height="190" y-max="150" asinh-cofactor="5" hide-pills></fia-lfa-plot>
+    </div>
   </div>
 
   <!-- Sticky Bottom Capture Button -->

@@ -1,11 +1,9 @@
 /**
  * phone-app.js — On-Phone LFA Reader Controller (docs/index.html)
  *
- * Runs the full C++17 -> WASM LfaComputer directly on the phone's raw camera frames
- * (30-60 FPS, zero video compression loss), pairs over local Wi-Fi WebRTC DataChannel
- * using the QR URL params (?r=<room>&s=<sig>#k=<aesKey>), streams compact live
- * telemetry to the PC Side Panel, and pushes full-resolution capture packets straight
- * to the PC's clipboard when you tap Capture (or press Shift+Space on the PC).
+ * Fixed-height jitter-free mobile layout with a single overlaid corner status/message
+ * badge inside the video frame, direct Landscape/Portrait/Auto guide toggle, on-phone
+ * fia WASM execution, and P2P DataChannel / E2E Relay capture push to PC clipboard.
  */
 (function() {
   'use strict';
@@ -14,10 +12,9 @@
   const $ = (id) => document.getElementById(id);
 
   const elLinkBadge = $('linkBadge');
-  const elStripBadge = $('stripBadge');
-  const elRollingBadge = $('rollingBadge');
-  const elToast = $('toast');
+  const elVideoCornerMsg = $('videoCornerMsg');
   const elCamSelect = $('camSelect');
+  const elBtnGuideToggle = $('btnGuideToggle');
   const elBtnToggleCam = $('btnToggleCam');
   const elBtnHeroStart = $('btnHeroStart');
   const elBtnPhoto = $('btnPhoto');
@@ -29,6 +26,12 @@
   const elLivePlot = $('livePlot');
   const elBtnCaptureSend = $('btnCaptureSend');
 
+  const GUIDE_CYCLE = [
+    { value: 'landscape', label: '⇄ Land' },
+    { value: 'portrait',  label: '⇅ Port' },
+    { value: 'auto',      label: '✦ Auto' }
+  ];
+
   let link = null;
   let camera = null;
   let stream = null;
@@ -39,6 +42,13 @@
   let lastTelemetryMs = 0;
   let requireLocked = true;
   let audioCtx = null;
+
+  // Single corner message state: temporary alert overrides live strip status for 2.6 s
+  let overrideMsgUntil = 0;
+  let overrideMsgText = '';
+  let overrideMsgKind = ''; // 'ok' | 'track' | 'warn' | ''
+  let liveStatusText = 'Ready — start camera';
+  let liveStatusKind = '';
 
   const lfaConfig = {
     registration_mode: 'guide_assisted',
@@ -53,6 +63,50 @@
     min_peak_mad_mult: 3.5,
     compute_auc: true
   };
+
+  function renderCornerMsg() {
+    const useOverride = Date.now() < overrideMsgUntil && overrideMsgText;
+    const text = useOverride ? overrideMsgText : liveStatusText;
+    const kind = useOverride ? overrideMsgKind : liveStatusKind;
+    elVideoCornerMsg.textContent = text;
+    elVideoCornerMsg.className = 'video-corner-msg' + (kind ? ` msg-${kind}` : '');
+  }
+
+  let overrideTimer = null;
+  function showCornerAlert(kind, text, durationMs) {
+    overrideMsgText = text;
+    overrideMsgKind = kind;
+    overrideMsgUntil = Date.now() + (durationMs || 2600);
+    renderCornerMsg();
+    clearTimeout(overrideTimer);
+    overrideTimer = setTimeout(() => {
+      overrideMsgUntil = 0;
+      renderCornerMsg();
+    }, durationMs || 2600);
+  }
+
+  function updateGuideButtonUI() {
+    const item = GUIDE_CYCLE.find((g) => g.value === lfaConfig.guide_orientation) || GUIDE_CYCLE[0];
+    elBtnGuideToggle.textContent = item.label;
+  }
+
+  async function applyGuideOrientation(orient, notifyPc) {
+    lfaConfig.guide_orientation = orient;
+    lfaConfig.registration_mode = orient === 'auto' ? 'auto_strip' : 'guide_assisted';
+    updateGuideButtonUI();
+    if (stream && stream.ready) {
+      await stream.updateConfig(lfaConfig);
+      await stream.reset();
+      if (photoMode && elPhotoCanvas.width > 0) {
+        const res = await stream.analyzeElementOnce(elPhotoCanvas);
+        handleWasmResult(res.packet, res.vectors);
+      }
+    }
+    showCornerAlert('track', `Guide: ${orient.toUpperCase()}`, 1400);
+    if (notifyPc && isLinkReady()) {
+      link.send({ type: 'phone_guide_changed', guide_orientation: orient }).catch(() => {});
+    }
+  }
 
   function playBeep(ok) {
     try {
@@ -73,14 +127,6 @@
       osc.start(now);
       osc.stop(now + 0.17);
     } catch (_) {}
-  }
-
-  let toastTimer = null;
-  function showToast(ok, text) {
-    elToast.className = `toast show ${ok ? 'toast-ok' : 'toast-warn'}`;
-    elToast.textContent = text;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => elToast.classList.remove('show'), 3200);
   }
 
   function downsampleArray(typedArr, maxPts) {
@@ -136,7 +182,7 @@
       fps: 15,
       overlayContainerEl: elOverlayLayer,
       onResult: handleWasmResult,
-      onError: (err) => showToast(false, `WASM error: ${err.message || err}`)
+      onError: (err) => showCornerAlert('warn', `WASM error: ${err.message || err}`)
     });
     await stream.init();
     elLivePlot.setOptions({ panels: 1, yMax: 150, asinh: false, asinhCofactor: 5 });
@@ -148,20 +194,15 @@
 
     const st = (packet && packet.status) || {};
     const stateStr = (st.state || 'idle').toLowerCase();
-    elStripBadge.textContent = st.ok ? stateStr.toUpperCase() : (st.codes?.[0] || stateStr.toUpperCase());
-    elStripBadge.className = 'pill ' + (
-      stateStr === 'locked' ? 'pill-p2p' :
-      stateStr === 'tracking' ? 'pill-relay' :
-      stateStr === 'degraded' ? 'pill-warn' : ''
-    );
-
     const qual = packet?.data?.quality;
-    if (qual) {
-      const bc = qual.rolling_buffer_count ?? qual.burst_frames ?? 1;
-      const bt = qual.rolling_target ?? lfaConfig.rolling_frames;
-      const culled = qual.rolling_culled ?? 0;
-      elRollingBadge.textContent = `N=${bc}/${bt}${culled > 0 ? ` (-${culled})` : ''}`;
-    }
+    const bc = qual ? (qual.rolling_buffer_count ?? qual.burst_frames ?? 1) : 0;
+    const bt = qual ? (qual.rolling_target ?? lfaConfig.rolling_frames) : lfaConfig.rolling_frames;
+    const culled = qual ? (qual.rolling_culled ?? 0) : 0;
+
+    const stateLbl = st.ok ? stateStr.toUpperCase() : (st.codes?.[0] || stateStr.toUpperCase());
+    liveStatusText = `${stateLbl} · N=${bc}/${bt}${culled > 0 ? ` (-${culled})` : ''}`;
+    liveStatusKind = stateStr === 'locked' ? 'ok' : stateStr === 'tracking' ? 'track' : stateStr === 'degraded' ? 'warn' : '';
+    renderCornerMsg();
 
     let liveCrop = null;
     if (packet?.data?.pose?.valid && stream && stream.sampleCanvas && stream.sampleCanvas.width > 0) {
@@ -200,12 +241,12 @@
   async function sendCaptureToPc(forceRequireLocked) {
     if (!isLinkReady()) {
       playBeep(false);
-      showToast(false, 'Not paired with PC yet — scan the QR code in Chrome Side Panel.');
+      showCornerAlert('warn', 'Not paired with PC — scan QR in Chrome.');
       return;
     }
     if (!lastPacket || !lastPacket.data || !lastPacket.data.control) {
       playBeep(false);
-      showToast(false, 'No LFA strip detected yet.');
+      showCornerAlert('warn', 'No LFA strip detected yet.');
       link.send({ type: 'capture_rejected', reason: 'No LFA strip detected on phone.' }).catch(() => {});
       return;
     }
@@ -213,8 +254,8 @@
     const stateStr = String(lastPacket.status?.state || '').toLowerCase();
     if (mustLock && !photoMode && stateStr !== 'locked') {
       playBeep(false);
-      const reason = `Phone strip is ${stateStr.toUpperCase()} — hold steady until LOCKED.`;
-      showToast(false, reason);
+      const reason = `Strip ${stateStr.toUpperCase()} — hold steady to LOCK.`;
+      showCornerAlert('warn', reason);
       link.send({ type: 'capture_rejected', reason }).catch(() => {});
       return;
     }
@@ -224,7 +265,6 @@
     if (stream && stream.sampleCanvas && stream.sampleCanvas.width > 0) {
       const crop = window.FiaPlot.extractAlignedStripCrop(stream.sampleCanvas, lastPacket);
       if (crop && crop.canvas) {
-        // Compact JPEG for fast P2P transfer & visual QC in PC <fia-lfa-capture>
         cropDataUrl = crop.canvas.toDataURL('image/jpeg', 0.84);
         cropMeta = {
           padLongPx: crop.padLongPx,
@@ -252,10 +292,10 @@
       const transport = await link.send(payload);
       if (navigator.vibrate) navigator.vibrate(35);
       playBeep(true);
-      showToast(true, `Sent capture to PC via ${transport === 'p2p' ? 'P2P Wi-Fi' : 'E2E Relay'}...`);
+      showCornerAlert('ok', `Sent via ${transport === 'p2p' ? 'P2P Wi-Fi' : 'E2E Relay'}...`, 2000);
     } catch (e) {
       playBeep(false);
-      showToast(false, `Send failed: ${e.message || e}`);
+      showCornerAlert('warn', `Send failed: ${e.message || e}`);
     }
   }
 
@@ -272,7 +312,7 @@
       const devs = await camera.listDevices(probe);
       elCamSelect.innerHTML = '';
       if (!devs.length) {
-        elCamSelect.innerHTML = '<option value="">No camera detected</option>';
+        elCamSelect.innerHTML = '<option value="">No camera</option>';
         return;
       }
       let rearIdx = -1;
@@ -306,7 +346,7 @@
       }
     } catch (e) {
       elStageCta.style.display = 'flex';
-      showToast(false, `Camera error (HTTPS required on mobile): ${e.message || e}`);
+      showCornerAlert('warn', `Camera error: ${e.message || e}`, 3500);
     }
   }
 
@@ -314,7 +354,7 @@
     if (stream) stream.stopVideo();
     if (camera) camera.stop();
     camRunning = false;
-    elBtnToggleCam.textContent = 'Start Cam';
+    elBtnToggleCam.textContent = 'Start';
     elBtnToggleCam.classList.add('btn-primary');
     if (!photoMode) elStageCta.style.display = 'flex';
   }
@@ -337,7 +377,7 @@
         await stream.reset();
         const msg = await stream.analyzeElementOnce(elPhotoCanvas);
         handleWasmResult(msg.packet, msg.vectors);
-        showToast(true, 'Photo analyzed! Tap CAPTURE → PC CLIPBOARD.');
+        showCornerAlert('ok', 'Photo analyzed — tap CAPTURE');
       }
     };
     img.src = url;
@@ -347,9 +387,9 @@
   async function connectFromUrl() {
     const params = P2P.parsePairingUrl(window.location.href);
     if (!params.roomId) {
-      elLinkBadge.textContent = 'NO QR ROOM';
-      elLinkBadge.className = 'pill pill-warn';
-      showToast(false, 'Open this page by scanning the QR code in the Chrome Side Panel.');
+      elLinkBadge.textContent = 'NO QR';
+      elLinkBadge.className = 'link-pill pill-warn';
+      showCornerAlert('warn', 'Scan the QR code in Chrome Side Panel.', 5000);
       return;
     }
 
@@ -361,31 +401,29 @@
       onStateChange: (mode, detail) => {
         if (mode === 'p2p') {
           elLinkBadge.textContent = 'P2P WI-FI';
-          elLinkBadge.className = 'pill pill-p2p';
-          showToast(true, 'Paired directly with PC over Wi-Fi!');
+          elLinkBadge.className = 'link-pill pill-p2p';
+          showCornerAlert('ok', 'Paired over local Wi-Fi!', 2200);
         } else if (mode === 'relay') {
           elLinkBadge.textContent = 'E2E RELAY';
-          elLinkBadge.className = 'pill pill-relay';
-          showToast(true, 'Paired with PC via E2E Encrypted Relay!');
+          elLinkBadge.className = 'link-pill pill-relay';
+          showCornerAlert('ok', 'Paired via E2E Relay!', 2200);
         } else if (mode === 'connecting') {
-          elLinkBadge.textContent = 'PAIRING...';
-          elLinkBadge.className = 'pill pill-warn';
-          if (detail) elBtnCaptureSend.textContent = detail.toUpperCase();
+          elLinkBadge.textContent = 'PAIRING';
+          elLinkBadge.className = 'link-pill pill-warn';
+          if (detail) showCornerAlert('track', detail, 2400);
         } else {
           elLinkBadge.textContent = 'OFFLINE';
-          elLinkBadge.className = 'pill pill-warn';
-          if (detail) showToast(false, detail);
+          elLinkBadge.className = 'link-pill pill-warn';
+          if (detail) showCornerAlert('warn', detail, 3000);
         }
         updateCaptureButtonState();
-        if (mode === 'connecting' && detail) {
-          elBtnCaptureSend.textContent = detail;
-        }
       },
       onMessage: async (msg) => {
         if (!msg || !msg.type) return;
         if (msg.type === 'config_update') {
           if (msg.lfaConfig) {
             Object.assign(lfaConfig, msg.lfaConfig);
+            updateGuideButtonUI();
             if (stream && stream.ready) {
               await stream.updateConfig(lfaConfig);
               if (photoMode && elPhotoCanvas.width > 0) {
@@ -402,7 +440,7 @@
         } else if (msg.type === 'remote_capture_request') {
           await sendCaptureToPc(msg.requireLocked);
         } else if (msg.type === 'capture_ack') {
-          showToast(true, `✓ PC Clipboard Ready: ${msg.captureId} (${msg.shortStats})`);
+          showCornerAlert('ok', `✓ Copied ${msg.captureId} (${msg.shortStats})`, 3000);
         }
       }
     });
@@ -410,6 +448,11 @@
   }
 
   // UI Wire-up
+  elBtnGuideToggle.addEventListener('click', () => {
+    const idx = GUIDE_CYCLE.findIndex((g) => g.value === lfaConfig.guide_orientation);
+    const next = GUIDE_CYCLE[(idx + 1) % GUIDE_CYCLE.length];
+    applyGuideOrientation(next.value, true);
+  });
   elBtnToggleCam.addEventListener('click', () => (camRunning ? stopCamera() : startCamera()));
   elBtnHeroStart.addEventListener('click', () => startCamera());
   elCamSelect.addEventListener('change', () => { if (camRunning) startCamera(); });
@@ -424,6 +467,7 @@
 
   // Boot
   (async function boot() {
+    updateGuideButtonUI();
     await initWasm();
     await connectFromUrl();
     updateCaptureButtonState();

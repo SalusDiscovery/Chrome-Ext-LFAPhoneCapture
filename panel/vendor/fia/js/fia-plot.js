@@ -642,25 +642,26 @@
     const st = document.createElement('style');
     st.id = 'fia-plot-styles';
     st.textContent = `
-      .fia-view { background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:10px 12px; color:#e2e8f0; font-family:system-ui,-apple-system,sans-serif; box-sizing:border-box; }
-      .fia-view-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; font-size:12px; }
-      .fia-view-title { font-weight:700; color:#f8fafc; font-size:13px; display:flex; align-items:center; gap:8px; }
-      .fia-pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; background:#1e293b; color:#cbd5e1; }
+      .fia-view { background:#0b1220; border:1px solid #1e293b; border-radius:10px; padding:8px 10px; color:#e2e8f0; font-family:system-ui,-apple-system,sans-serif; box-sizing:border-box; }
+      .fia-view-head { display:flex; flex-wrap:nowrap; align-items:center; justify-content:space-between; gap:6px; margin-bottom:6px; font-size:11.5px; min-height:24px; overflow:hidden; }
+      .fia-view-title { font-weight:700; color:#f8fafc; font-size:12px; display:flex; align-items:center; gap:5px; min-width:0; white-space:nowrap; overflow:hidden; }
+      .fia-pill { display:inline-block; padding:2px 6px; border-radius:999px; font-size:10px; font-weight:600; background:#1e293b; color:#cbd5e1; white-space:nowrap; max-width:96px; overflow:hidden; text-overflow:ellipsis; }
       .fia-pill-locked { background:#14532d; color:#86efac; }
       .fia-pill-tracking { background:#0c4a6e; color:#7dd3fc; }
       .fia-pill-degraded { background:#78350f; color:#fde68a; }
-      .fia-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:11px; color:#94a3b8; }
-      .fia-controls label { display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
-      .fia-controls input[type="number"] { width:52px; background:#020617; color:#e2e8f0; border:1px solid #334155; border-radius:5px; padding:2px 5px; font-size:11px; }
-      .fia-controls button { background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:5px; padding:2px 8px; font-size:11px; cursor:pointer; }
+      .fia-controls { display:flex; flex-wrap:nowrap; align-items:center; gap:5px; font-size:10.5px; color:#94a3b8; flex-shrink:0; white-space:nowrap; }
+      .fia-controls label { display:inline-flex; align-items:center; gap:3px; cursor:pointer; }
+      .fia-controls input[type="number"] { width:42px; background:#020617; color:#e2e8f0; border:1px solid #334155; border-radius:5px; padding:1px 4px; font-size:10.5px; }
+      .fia-controls button { background:#1e293b; color:#e2e8f0; border:1px solid #334155; border-radius:5px; padding:2px 6px; font-size:10.5px; cursor:pointer; }
       .fia-controls button:hover { background:#334155; }
-      .fia-canvas-wrap { position:relative; width:100%; overflow:hidden; border-radius:6px; }
+      .fia-canvas-wrap { position:relative; width:100%; overflow:hidden; border-radius:6px; flex-shrink:0; }
       .fia-canvas-wrap canvas { display:block; width:100%; }
-      .fia-kpi-bar { display:grid; grid-template-columns:repeat(auto-fit,minmax(108px,1fr)); gap:6px; margin-top:8px; }
-      .fia-kpi { background:#0f172a; border:1px solid #1e293b; border-radius:6px; padding:6px 8px; }
-      .fia-kpi-lbl { font-size:10px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.04em; }
-      .fia-kpi-val { font-size:14px; font-weight:700; color:#f8fafc; font-variant-numeric:tabular-nums; }
-      .fia-kpi-sub { font-size:10px; color:#64748b; }
+      .fia-kpi-bar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px; margin-top:6px; }
+      @media (min-width: 560px) { .fia-kpi-bar { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+      .fia-kpi { background:#0f172a; border:1px solid #1e293b; border-radius:6px; padding:5px 7px; height:52px; overflow:hidden; display:flex; flex-direction:column; justify-content:center; }
+      .fia-kpi-lbl { font-size:9.5px; color:#94a3b8; text-transform:uppercase; letter-spacing:0.04em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.2; }
+      .fia-kpi-val { font-size:13.5px; font-weight:700; color:#f8fafc; font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.25; }
+      .fia-kpi-sub { font-size:9.5px; color:#64748b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.2; }
     `;
     document.head.appendChild(st);
   }
@@ -675,13 +676,15 @@
     const initAsinh = Boolean(opts?.asinh);
     const initCof = Number.isFinite(opts?.asinhCofactor) ? opts.asinhCofactor : 5;
 
+    const hidePills = Boolean(opts?.hidePills);
+
     containerEl.innerHTML = `
       <div class="fia-view">
         <div class="fia-view-head">
           <div class="fia-view-title">
             <span>${title}</span>
-            <span class="fia-pill" data-el="status">Idle</span>
-            <span class="fia-pill" data-el="rolling">1/1</span>
+            <span class="fia-pill" data-el="status" ${hidePills ? 'style="display:none"' : ''}>Idle</span>
+            <span class="fia-pill" data-el="rolling" ${hidePills ? 'style="display:none"' : ''}>1/1</span>
           </div>
           <div class="fia-controls">
             <button type="button" data-el="toggle-panels">${initPanels === 2 ? '2-Panel' : '1-Panel'}</button>
@@ -752,21 +755,21 @@
         const bc = qual.rolling_buffer_count ?? qual.burst_frames ?? 1;
         const bt = qual.rolling_target ?? bc;
         const culled = qual.rolling_culled ?? 0;
-        rollingEl.textContent = `N=${bc}/${bt}${culled > 0 ? ` (-${culled} out)` : ''}`;
+        rollingEl.textContent = `N=${bc}/${bt}${culled > 0 ? ` (-${culled})` : ''}`;
       }
 
-      const c = packet.data?.control;
-      const t = packet.data?.lines?.[0];
-      const pose = packet.data?.pose;
-      if (!c) {
-        kpiEl.innerHTML = '';
-        return;
-      }
+      const c = packet.data?.control || null;
+      const t = packet.data?.lines?.[0] || null;
+      const pose = packet.data?.pose || null;
+      renderKpiCards(c, t, pose);
+    }
+
+    function renderKpiCards(c, t, pose) {
       kpiEl.innerHTML = `
         <div class="fia-kpi">
           <div class="fia-kpi-lbl">Control (C)</div>
-          <div class="fia-kpi-val">${fmt(c.signal, 1)}</div>
-          <div class="fia-kpi-sub">AUC: ${fmt(c.auc, 0)} px</div>
+          <div class="fia-kpi-val">${c ? fmt(c.signal, 1) : '—'}</div>
+          <div class="fia-kpi-sub">AUC: ${c ? fmt(c.auc, 0) + ' px' : '—'}</div>
         </div>
         <div class="fia-kpi">
           <div class="fia-kpi-lbl">${t ? t.id : 'T_A'} Peak</div>
@@ -776,7 +779,7 @@
         <div class="fia-kpi">
           <div class="fia-kpi-lbl">T/C (Peak)</div>
           <div class="fia-kpi-val">${t ? fmt(t.ratio_to_control, 3) : '—'}</div>
-          <div class="fia-kpi-sub">SNR: ${t ? fmt(t.snr, 1) : '—'} • conf ${t ? fmt(t.confidence, 2) : '—'}</div>
+          <div class="fia-kpi-sub">SNR: ${t ? fmt(t.snr, 1) : '—'} • c ${t ? fmt(t.confidence, 2) : '—'}</div>
         </div>
         <div class="fia-kpi">
           <div class="fia-kpi-lbl">T/C (AUC)</div>
@@ -785,6 +788,8 @@
         </div>
       `;
     }
+    // Pre-populate fixed-height KPI cards immediately so layout never shifts on lock/unlock!
+    renderKpiCards(null, null, null);
 
     return {
       update(packet, vectors, stripCrop) {
@@ -835,7 +840,8 @@
             height: parseInt(this.getAttribute('height') || '0', 10) || undefined,
             yMax: parseFloat(this.getAttribute('y-max') || '150'),
             asinh: this.hasAttribute('asinh'),
-            asinhCofactor: parseFloat(this.getAttribute('asinh-cofactor') || '5')
+            asinhCofactor: parseFloat(this.getAttribute('asinh-cofactor') || '5'),
+            hidePills: this.hasAttribute('hide-pills')
           });
         }
         update(packet, vectors, stripCrop) {
