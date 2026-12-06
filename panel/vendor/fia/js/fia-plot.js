@@ -67,10 +67,22 @@
     ctx.fillRect(0, 0, totalW, totalH);
 
     const rad = ((pose.angle_deg || 0) * Math.PI) / 180.0;
+    const ctrlNormX = Number.isFinite(pose.control_norm_x) ? clamp(pose.control_norm_x, 0.05, 0.95) : 0.66;
+    const hasProfileCtrl = Number.isFinite(pose.control_x) && Number.isFinite(pose.control_y);
+    const ctrlCropX = padLongPx + ctrlNormX * stripLenPx;
+
     ctx.save();
-    ctx.translate(totalW * 0.5, totalH * 0.5);
-    ctx.rotate(-rad);
-    ctx.translate(-pose.cx, -pose.cy);
+    if (hasProfileCtrl) {
+      // Anchor the crop directly on the 1D profile's refined Control peak (not raw box center)
+      // so the strip image aligns pixel-for-pixel with x = 0 in the profile plot!
+      ctx.translate(ctrlCropX, totalH * 0.5);
+      ctx.rotate(-rad);
+      ctx.translate(-pose.control_x, -pose.control_y);
+    } else {
+      ctx.translate(totalW * 0.5, totalH * 0.5);
+      ctx.rotate(-rad);
+      ctx.translate(-pose.cx, -pose.cy);
+    }
     ctx.drawImage(sourceEl, 0, 0);
     ctx.restore();
 
@@ -81,7 +93,9 @@
       stripLengthPx: stripLenPx,
       stripWidthPx: stripWidPx,
       totalLengthPx: totalW,
-      totalWidthPx: totalH
+      totalWidthPx: totalH,
+      ctrlCropX,
+      pxPerMm: ppm
     };
   }
 
@@ -484,13 +498,19 @@
 
         const crop = state.stripCrop;
         if (crop && crop.canvas) {
-          // Align the inner strip region [padLongPx .. padLongPx + stripLengthPx] pixel-for-pixel
-          // with [stripLeftX .. stripRightX] on the X-axis!
-          const innerDrawW = Math.max(10, stripRightX - stripLeftX);
-          const scaleRatio = innerDrawW / Math.max(1, crop.stripLengthPx);
-          const drawX = stripLeftX - crop.padLongPx * scaleRatio;
+          // Lock the profile's Control peak pixel (`ctrlCropX`) directly onto `anchorX` (x = 0)
+          // using exact 1:1 mm-to-pixel scaling so the strip photo never drifts relative to the plot!
+          const cropPpm = (Number.isFinite(crop.pxPerMm) && crop.pxPerMm > 0.5)
+            ? crop.pxPerMm
+            : ((pose && Number.isFinite(pose.px_per_mm) && pose.px_per_mm > 0.5) ? pose.px_per_mm : 0);
+          const scaleRatio = (cropPpm > 0 && Number.isFinite(crop.ctrlCropX))
+            ? (pxPerUnit / cropPpm)
+            : (Math.max(10, stripRightX - stripLeftX) / Math.max(1, crop.stripLengthPx));
+          const drawX = Number.isFinite(crop.ctrlCropX)
+            ? (anchorX - crop.ctrlCropX * scaleRatio)
+            : (stripLeftX - crop.padLongPx * scaleRatio);
           const drawW = crop.totalLengthPx * scaleRatio;
-          const drawH = crop.totalWidthPx * scaleRatio;
+          const drawH = Math.min(stripH - 2, crop.totalWidthPx * scaleRatio);
           // Bump directly up against the underside of the X-axis; overflows are cropped by clip rect!
           ctx.drawImage(crop.canvas, drawX, xAxisY + 1, drawW, drawH);
 

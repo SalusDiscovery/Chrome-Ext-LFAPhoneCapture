@@ -99,7 +99,7 @@
       rolling_frames: 9,
       rolling_outlier_confidence: 0.99,
       test_offset_mm: -5.5,
-      test_search_sigma_mm: 3.15,
+      test_search_sigma_mm: 1.0,
       min_peak_mad_mult: 3.5,
       compute_auc: true
     }
@@ -167,7 +167,10 @@
         if (s.vectorSource) state.vectorSource = s.vectorSource;
         if (typeof s.requireLocked === 'boolean') state.requireLocked = s.requireLocked;
         if (typeof s.chime === 'boolean') state.chime = s.chime;
-        if (s.lfaConfig) Object.assign(state.lfaConfig, s.lfaConfig);
+        if (s.lfaConfig) {
+          Object.assign(state.lfaConfig, s.lfaConfig);
+          if (state.lfaConfig.test_search_sigma_mm === 3.15) state.lfaConfig.test_search_sigma_mm = 1.0;
+        }
       };
       try {
         const raw = localStorage.getItem(SETTINGS_KEY);
