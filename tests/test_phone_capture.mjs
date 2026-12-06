@@ -185,6 +185,50 @@ const HK = require('../shared/js/hotkey-util.js');
   assert.ok(Math.abs(parsedWithHdr.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
   assert.ok(Math.abs(parsedWithHdr.packet.data.lines[0].signal - received.packet.data.lines[0].signal) < 0.2);
 
+  // Verify T_A shoulder bounds strictly bracket the actual curve peak in x_mm!
+  {
+    const ln = parsedWithHdr.packet.data.lines[0];
+    const xArr = parsedWithHdr.vectors.x_mm;
+    const yArr = parsedWithHdr.vectors.smooth;
+    let bestY = -1, bestX = 0;
+    for (let i = 0; i < xArr.length; i++) {
+      if (xArr[i] < -2.0 && yArr[i] > bestY) {
+        bestY = yArr[i];
+        bestX = xArr[i];
+      }
+    }
+    assert.ok(
+      ln.left_x_mm < bestX && bestX < ln.right_x_mm,
+      `T_A shoulders [${ln.left_x_mm.toFixed(2)}, ${ln.right_x_mm.toFixed(2)}] must bracket actual peak at ${bestX.toFixed(2)} mm!`
+    );
+  }
+
+  // Verify legacy-row auto-correction (camera Scale_px_mm = 32.0 stored in *_px while px_* was 24.0 px/mm!)
+  {
+    const legacyRow = row.cols.slice();
+    const camPpm = 32.0;
+    const origPeakMm = received.packet.data.lines[0].peak_x_mm;
+    const origLeftMm = received.packet.data.lines[0].left_x_mm;
+    const origRightMm = received.packet.data.lines[0].right_x_mm;
+    legacyRow[headers.indexOf('Scale_px_mm')] = camPpm.toFixed(2);
+    legacyRow[headers.indexOf('T_A_Peak_px')] = (origPeakMm * camPpm).toFixed(1);
+    legacyRow[headers.indexOf('T_A_Left_px')] = (origLeftMm * camPpm).toFixed(1);
+    legacyRow[headers.indexOf('T_A_Right_px')] = (origRightMm * camPpm).toFixed(1);
+    const parsedLegacy = FMT.parseSpreadsheetRow(headers, legacyRow);
+    assert.equal(parsedLegacy.ok, true);
+    const ln = parsedLegacy.packet.data.lines[0];
+    const xArr = parsedLegacy.vectors.x_mm;
+    const yArr = parsedLegacy.vectors.smooth;
+    let bestY = -1, bestX = 0;
+    for (let i = 0; i < xArr.length; i++) {
+      if (xArr[i] < -2.0 && yArr[i] > bestY) { bestY = yArr[i]; bestX = xArr[i]; }
+    }
+    assert.ok(
+      ln.left_x_mm < bestX && bestX < ln.right_x_mm && Math.abs(ln.peak_x_mm - bestX) < 0.25,
+      `Legacy row shoulders [${ln.left_x_mm.toFixed(2)}, ${ln.right_x_mm.toFixed(2)}] must bracket peak at ${bestX.toFixed(2)} mm!`
+    );
+  }
+
   // Also verify headerless clipboard TSV round-trip + CSV parser
   const parsedClip = FMT.parseClipboardTableText(headers.join('\t') + '\n' + row.tsv);
   assert.ok(parsedClip && parsedClip.headerCols && parsedClip.rowCols);

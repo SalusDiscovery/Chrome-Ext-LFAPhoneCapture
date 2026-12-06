@@ -181,9 +181,16 @@
     const availTestPx = (testStep === -1) ? idxC : (len - 1 - idxC);
     const availOtherPx = (testStep === -1) ? (len - 1 - idxC) : idxC;
 
-    const ppm = (packet && packet.data && packet.data.pose && Number.isFinite(packet.data.pose.px_per_mm) && packet.data.pose.px_per_mm > 0)
-      ? packet.data.pose.px_per_mm
-      : (len > 1 && Math.abs(xMm[len - 1] - xMm[0]) > 1e-6 ? (len - 1) / Math.abs(xMm[len - 1] - xMm[0]) : 10.0);
+    // ALWAYS use the vector's OWN x_mm grid spacing (canonical 24 px/mm in auto/guided mode, or
+    // camera px/mm in FixedRoi mode) so *_Peak_px / *_Left_px / *_Right_px align 1:1 with px_-N..px_+M!
+    const vecPpm = (len > 1 && Math.abs(xMm[len - 1] - xMm[0]) > 1e-6)
+      ? (len - 1) / Math.abs(xMm[len - 1] - xMm[0])
+      : NaN;
+    const ppm = (Number.isFinite(vecPpm) && vecPpm > 0.5)
+      ? vecPpm
+      : ((packet && packet.data && packet.data.pose && Number.isFinite(packet.data.pose.px_per_mm) && packet.data.pose.px_per_mm > 0)
+          ? packet.data.pose.px_per_mm
+          : 24.0);
 
     return {
       len,
@@ -673,18 +680,64 @@
     }
 
     pxEntries.sort((a, b) => a.k - b.k);
-    const ppmRaw = getNum('Scale_px_mm');
-    const ppm = (Number.isFinite(ppmRaw) && ppmRaw > 0.5) ? ppmRaw : 15.0;
-
     const n = pxEntries.length;
+
+    // Determine exact pixel/mm scale for feature coordinates (featPpm) vs px_* vector grid (vecPpm).
+    // New rows use canonical vecPpm (24 px/mm) for BOTH *_px columns and px_* indices.
+    // Legacy rows stored camera pose.px_per_mm in *_px while px_* was sampled at 24.0 px/mm;
+    // detect and auto-correct that scale ratio so BOTH legacy and new rows align pixel-for-pixel!
+    const scaleCol = getNum('Scale_px_mm');
+    const firstLineId = (() => {
+      for (const h of headers) {
+        const m = /^(T_[A-Za-z0-9]+)_Peak_px$/.exec(h);
+        if (m) return m[1];
+      }
+      return 'T_A';
+    })();
+    const probePkPx = getNum(`${firstLineId}_Peak_px`);
+    const probePkMm = getNum(`${firstLineId}_Peak_mm`);
+    const probeTSig = getNum('T_Peak', `${firstLineId}_Peak`);
+
+    const inferredFeatPpm = (Number.isFinite(probePkPx) && Number.isFinite(probePkMm) && Math.abs(probePkMm) > 0.5)
+      ? Math.abs(probePkPx / probePkMm)
+      : NaN;
+    const featPpm = (Number.isFinite(inferredFeatPpm) && inferredFeatPpm > 0.5)
+      ? inferredFeatPpm
+      : ((Number.isFinite(scaleCol) && scaleCol > 0.5) ? scaleCol : 24.0);
+
+    // Helper: lookup profile value near integer offset k
+    const valAtK = (targetK) => {
+      let best = 0;
+      let bestDist = Infinity;
+      for (let i = 0; i < n; i++) {
+        const d = Math.abs(pxEntries[i].k - targetK);
+        if (d < bestDist) {
+          bestDist = d;
+          best = pxEntries[i].val;
+        }
+      }
+      return bestDist <= 3 ? best : 0;
+    };
+
+    let vecPpm = featPpm;
+    if (Number.isFinite(probePkMm) && Math.abs(probePkMm) > 1.0 &&
+        Number.isFinite(probeTSig) && probeTSig > 10.0 &&
+        Math.abs(featPpm - 24.0) > 0.6) {
+      const yAtFeat = valAtK(probePkMm * featPpm);
+      const yAtCanon = valAtK(probePkMm * 24.0);
+      if (Math.abs(yAtCanon - probeTSig) + 5.0 < Math.abs(yAtFeat - probeTSig) && yAtCanon > yAtFeat * 1.15) {
+        vecPpm = 24.0;
+      }
+    }
+
     const x_mm = new Float32Array(n);
     const smooth = new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      x_mm[i] = pxEntries[i].k / ppm;
+      x_mm[i] = pxEntries[i].k / vecPpm;
       smooth[i] = pxEntries[i].val;
     }
 
-    // Reconstruct Control measurement
+    // Reconstruct Control measurement in exact millimeter coordinates
     const cSig = getNum('C_Peak');
     const cAuc = getNum('C_AUC', 'C_AUC_px');
     const cPeakPx = getNum('C_Peak_px');
@@ -692,9 +745,9 @@
     const cRightPx = getNum('C_Right_px');
     const cPeakMm = Number.isFinite(getNum('C_Peak_mm'))
       ? getNum('C_Peak_mm')
-      : (Number.isFinite(cPeakPx) ? cPeakPx / ppm : 0.0);
-    const cLeftMm = Number.isFinite(cLeftPx) ? cLeftPx / ppm : -0.8;
-    const cRightMm = Number.isFinite(cRightPx) ? cRightPx / ppm : 0.8;
+      : (Number.isFinite(cPeakPx) ? cPeakPx / featPpm : 0.0);
+    const cLeftMm = Number.isFinite(cLeftPx) ? cLeftPx / featPpm : -0.8;
+    const cRightMm = Number.isFinite(cRightPx) ? cRightPx / featPpm : 0.8;
 
     // Discover test line IDs from headers (e.g. T_A_Peak_px, T_B_Peak_px, or fallback ['T_A'])
     const lineIdSet = [];
@@ -715,10 +768,12 @@
       const expPx = getNum(`${id}_Expected_px`);
       const lPx = getNum(`${id}_Left_px`);
       const rPx = getNum(`${id}_Right_px`);
-      const pkMm = Number.isFinite(pkPx) ? pkPx / ppm : getNum(`${id}_Peak_mm`);
-      const expMm = Number.isFinite(expPx) ? expPx / ppm : getNum(`${id}_Expected_mm`);
-      const lMm = Number.isFinite(lPx) ? lPx / ppm : (Number.isFinite(pkMm) ? pkMm - 0.8 : -5.8);
-      const rMm = Number.isFinite(rPx) ? rPx / ppm : (Number.isFinite(pkMm) ? pkMm + 0.8 : -4.2);
+      const pkMmCol = getNum(`${id}_Peak_mm`);
+      const expMmCol = getNum(`${id}_Expected_mm`);
+      const pkMm = Number.isFinite(pkMmCol) ? pkMmCol : (Number.isFinite(pkPx) ? pkPx / featPpm : -5.0);
+      const expMm = Number.isFinite(expMmCol) ? expMmCol : (Number.isFinite(expPx) ? expPx / featPpm : -5.0);
+      const lMm = Number.isFinite(lPx) ? lPx / featPpm : (Number.isFinite(pkMm) ? pkMm - 0.8 : -5.8);
+      const rMm = Number.isFinite(rPx) ? rPx / featPpm : (Number.isFinite(pkMm) ? pkMm + 0.8 : -4.2);
 
       return {
         id,
@@ -726,15 +781,17 @@
         ratio_to_control: Number.isFinite(ratio) ? ratio : (Number.isFinite(sig) && Number.isFinite(cSig) && cSig > 0 ? sig / cSig : 0),
         auc: Number.isFinite(auc) ? auc : 0,
         auc_ratio_to_control: Number.isFinite(aucRatio) ? aucRatio : (Number.isFinite(auc) && Number.isFinite(cAuc) && cAuc > 0 ? auc / cAuc : 0),
-        peak_x_mm: Number.isFinite(pkMm) ? pkMm : -5.0,
-        expected_x_mm: Number.isFinite(expMm) ? expMm : -5.0,
-        left_x_mm: lMm,
-        right_x_mm: rMm,
+        peak_x_mm: pkMm,
+        expected_x_mm: expMm,
+        left_x_mm: Math.min(lMm, rMm),
+        right_x_mm: Math.max(lMm, rMm),
         edges_valid: Number.isFinite(lPx) && Number.isFinite(rPx),
         snr: Number.isFinite(getNum(`${id}_SNR`)) ? getNum(`${id}_SNR`) : 0,
         confidence: Number.isFinite(getNum(`${id}_Conf`)) ? getNum(`${id}_Conf`) : 0
       };
     });
+
+    const ppm = vecPpm;
 
     const captureId = getStr('CaptureID') || 'Sheet Row';
     const timestamp = getStr('Timestamp') || '';

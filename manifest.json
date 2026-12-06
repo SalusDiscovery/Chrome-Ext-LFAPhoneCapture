@@ -10,6 +10,10 @@
     "clipboardWrite",
     "clipboardRead"
   ],
+  "host_permissions": [
+    "https://docs.google.com/*",
+    "https://*.googleusercontent.com/*"
+  ],
   "side_panel": {
     "default_path": "panel/index.html"
   },

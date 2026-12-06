@@ -78,6 +78,8 @@
   const elBtnIgnoreSpan = $('btnIgnoreSpan');
 
   // Linear Categorized Settings
+  const elChkAutoInsert = $('chkAutoInsert');
+  const elChkAutoAdvance = $('chkAutoAdvance');
   const elChkRequireLocked = $('chkRequireLocked');
   const elChkChime = $('chkChime');
   const elHotkeyPreset = $('hotkeyPresetSelect');
@@ -130,6 +132,8 @@
     pxTestSide: 160,
     pxOtherSide: 50,
     vectorSource: 'smooth',
+    autoInsertSheets: true,
+    autoAdvanceRow: true,
     requireLocked: true,
     chime: true,
     lfaConfig: {
@@ -193,6 +197,8 @@
       pxTestSide: state.pxTestSide,
       pxOtherSide: state.pxOtherSide,
       vectorSource: state.vectorSource,
+      autoInsertSheets: state.autoInsertSheets,
+      autoAdvanceRow: state.autoAdvanceRow,
       requireLocked: state.requireLocked,
       chime: state.chime,
       lfaConfig: state.lfaConfig
@@ -215,6 +221,8 @@
         if (Number.isFinite(s.pxTestSide)) state.pxTestSide = s.pxTestSide;
         if (Number.isFinite(s.pxOtherSide)) state.pxOtherSide = s.pxOtherSide;
         if (s.vectorSource) state.vectorSource = s.vectorSource;
+        if (typeof s.autoInsertSheets === 'boolean') state.autoInsertSheets = s.autoInsertSheets;
+        if (typeof s.autoAdvanceRow === 'boolean') state.autoAdvanceRow = s.autoAdvanceRow;
         if (typeof s.requireLocked === 'boolean') state.requireLocked = s.requireLocked;
         if (typeof s.chime === 'boolean') state.chime = s.chime;
         if (s.lfaConfig) {
@@ -306,6 +314,8 @@
   }
 
   function syncInputsFromState() {
+    elChkAutoInsert.checked = state.autoInsertSheets;
+    elChkAutoAdvance.checked = state.autoAdvanceRow;
     elChkRequireLocked.checked = state.requireLocked;
     elChkChime.checked = state.chime;
     updateHotkeyUI();
@@ -523,7 +533,7 @@
     elCopiedBody.hidden = false;
 
     elCopiedId.textContent = entry.id;
-    elCopiedColInfo.textContent = `${entry.colCount} cols · Ready to Cmd+V`;
+    elCopiedColInfo.textContent = entry.insertSummary || `${entry.colCount} cols · Ready to Cmd+V`;
 
     elKpiTPeak.textContent = fmtKpi(t.signal, 1);
     elKpiCPeak.textContent = fmtKpi(ctrl.signal, 1);
@@ -565,15 +575,24 @@
     const toastMsg = `✓ Copied ${rowRes.captureId} (${shortStats}) — Press Cmd+V, ↓`;
 
     await writeClipboardLocal(rowRes.tsv, rowRes.html);
+    let insertRes = { inserted: false };
     if (isExt) {
-      chrome.runtime.sendMessage({
-        type: 'FIA_CLIPBOARD_AND_TOAST_TO_TAB',
-        tabId: pendingRemoteTabId,
-        ok: true,
-        tsv: rowRes.tsv,
-        html: rowRes.html,
-        text: toastMsg
-      }).catch(() => {});
+      insertRes = await new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage({
+            type: 'FIA_CLIPBOARD_AND_TOAST_TO_TAB',
+            tabId: pendingRemoteTabId,
+            ok: true,
+            tsv: rowRes.tsv,
+            html: rowRes.html,
+            text: toastMsg,
+            autoInsert: state.autoInsertSheets,
+            autoAdvance: state.autoAdvanceRow
+          }, (r) => resolve(chrome.runtime.lastError || !r ? { inserted: false } : r));
+        } catch (_) {
+          resolve({ inserted: false });
+        }
+      });
     }
     pendingRemoteTabId = null;
 
@@ -581,12 +600,22 @@
       link.send({
         type: 'capture_ack',
         captureId: rowRes.captureId,
-        shortStats
+        shortStats: insertRes.inserted
+          ? `${shortStats} · Inserted ${insertRes.startCell || ''}`
+          : shortStats
       }).catch(() => {});
     }
 
     playChime(true);
-    showToast(true, `Copied at ${rowRes.timestamp} — Press Cmd+V, ↓`);
+    const insertSummary = insertRes.inserted
+      ? `Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} · Copied`
+      : null;
+    showToast(
+      true,
+      insertRes.inserted
+        ? `✓ Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} (${rowRes.timestamp})`
+        : `Copied at ${rowRes.timestamp} — Press Cmd+V, ↓`
+    );
 
     const entry = {
       id: rowRes.captureId,
@@ -596,6 +625,7 @@
       cropDataUrl: msg.cropDataUrl || null,
       sparkline: rowRes.sparkline || '',
       colCount: rowRes.cols.length,
+      insertSummary,
       tsv: rowRes.tsv,
       html: rowRes.html,
       headersTsv,
@@ -697,12 +727,17 @@
           }
         });
 
-        if (resp && resp.ok && resp.rowCsv) {
-          const hdrRows = FMT.parseCsvText(resp.headerCsv || '');
-          const dataRows = FMT.parseCsvText(resp.rowCsv || '');
+        if (resp && resp.ok && (Array.isArray(resp.rowCols) || resp.rowCsv)) {
           const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(cell || '').trim()));
-          headerCols = hdrRows.find(looksHeader) || hdrRows[0] || null;
-          rowCols = dataRows[0] || null;
+          if (Array.isArray(resp.rowCols)) {
+            headerCols = resp.headerCols || null;
+            rowCols = resp.rowCols;
+          } else {
+            const hdrRows = FMT.parseCsvText(resp.headerCsv || '');
+            const dataRows = FMT.parseCsvText(resp.rowCsv || '');
+            headerCols = hdrRows.find(looksHeader) || hdrRows[0] || null;
+            rowCols = dataRows[0] || null;
+          }
           sourceLabel = `Row ${resp.rowNum}${resp.cellRef ? ' (' + resp.cellRef + ')' : ''}`;
 
           if (rowCols && looksHeader(rowCols)) {
@@ -832,6 +867,14 @@
   });
 
   // Category 1: Capture & Hotkey
+  elChkAutoInsert.addEventListener('change', () => {
+    state.autoInsertSheets = elChkAutoInsert.checked;
+    saveSettings();
+  });
+  elChkAutoAdvance.addEventListener('change', () => {
+    state.autoAdvanceRow = elChkAutoAdvance.checked;
+    saveSettings();
+  });
   elChkRequireLocked.addEventListener('change', () => {
     state.requireLocked = elChkRequireLocked.checked;
     saveSettings();

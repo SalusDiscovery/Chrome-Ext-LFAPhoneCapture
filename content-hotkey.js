@@ -162,12 +162,29 @@
     }
   }
 
+  function readNameBoxValue() {
+    const candidates = [
+      document.getElementById('t-name-box'),
+      document.querySelector('#t-name-box input'),
+      document.querySelector('input[aria-label*="Name box" i]'),
+      document.querySelector('input.waffle-name-box'),
+      document.querySelector('.waffle-name-box input'),
+      document.querySelector('.waffle-name-box')
+    ];
+    for (const el of candidates) {
+      if (!el) continue;
+      const v = String((typeof el.value === 'string' && el.value) ? el.value : (el.textContent || '')).trim();
+      if (v) return v;
+    }
+    return '';
+  }
+
   /**
-   * Read the currently selected row directly from Google Sheets using the active cell's
-   * Name Box (#t-name-box) + same-origin authenticated gviz/tq CSV range fetch (zero OAuth,
-   * works on private sheets, downloads only the header row + selected row!).
+   * Read the currently selected cell / row number from Google Sheets' Name Box + URL.
+   * Background service worker then performs the authenticated TSV export fetch cleanly
+   * across Google's 307 redirect to googleusercontent.com (zero CORS issues, zero gviz mangling!).
    */
-  async function fetchSelectedGoogleSheetRow() {
+  function readGoogleSheetCursor() {
     if (location.hostname !== 'docs.google.com') {
       return { ok: false, reason: 'not_google_sheets' };
     }
@@ -176,14 +193,14 @@
       return { ok: false, reason: 'not_google_sheets' };
     }
 
-    const nameBox =
-      document.getElementById('t-name-box') ||
-      document.querySelector('input[aria-label*="Name box" i]') ||
-      document.querySelector('.waffle-name-box input');
-    const cellRef = nameBox ? String(nameBox.value || '').trim() : '';
+    const cellRef = readNameBoxValue();
     const rowMatch = /(\d+)/.exec(cellRef);
     if (!rowMatch) {
-      return { ok: false, reason: 'no_cell_selected', error: 'Click any cell in a data row in Google Sheets first.' };
+      return {
+        ok: false,
+        reason: 'no_cell_selected',
+        error: 'Click any cell in a data row in Google Sheets first.'
+      };
     }
     const rowNum = parseInt(rowMatch[1], 10);
     if (!Number.isFinite(rowNum) || rowNum < 1) {
@@ -192,42 +209,86 @@
 
     const gidMatch = /[?#&]gid=(\d+)/.exec(`${location.hash}&${location.search}`);
     const gid = gidMatch ? gidMatch[1] : '0';
-    const base = `${location.origin}${pathMatch[1]}/gviz/tq?tqx=out:csv&headers=0&gid=${encodeURIComponent(gid)}`;
+    return {
+      ok: true,
+      rowNum,
+      cellRef,
+      baseUrl: `${location.origin}${pathMatch[1]}`,
+      gid
+    };
+  }
+
+  /**
+   * Directly insert a captured TSV/HTML row into Google Sheets at the currently selected cell
+   * by dispatching a native ClipboardEvent('paste') into Google Sheets' event target iframe
+   * (docs-texteventtarget-iframe), then verifying via #t-name-box and optionally advancing
+   * down one row (ArrowDown) for hands-free sequential acquisition!
+   */
+  async function autoInsertIntoGoogleSheets(tsv, html, autoAdvance) {
+    if (location.hostname !== 'docs.google.com' || !/\/spreadsheets/.test(location.pathname)) {
+      return { inserted: false, reason: 'not_google_sheets' };
+    }
+    if (isActivelyTypingText()) {
+      return { inserted: false, reason: 'editing_cell' };
+    }
+
+    const iframe = document.querySelector('iframe.docs-texteventtarget-iframe');
+    let target = null;
+    try {
+      if (iframe && iframe.contentDocument) {
+        target = iframe.contentDocument.querySelector('[contenteditable="true"]') || iframe.contentDocument.body;
+      }
+    } catch (_) {}
+    if (!target) {
+      target = document.querySelector('.cell-input') || document.activeElement;
+    }
+    if (!target) {
+      return { inserted: false, reason: 'no_target' };
+    }
+
+    const startCell = readNameBoxValue();
 
     try {
-      // IMPORTANT: Fetch header row (1:1) and selected row (R:R) as SEPARATE single-row ranges!
-      // Google's gviz/tq infers column types across multi-row ranges (e.g. 1:5) and silently wipes
-      // string headers in Row 1 to "" when Rows 2-5 contain numbers in those columns.
-      const [hdrRes, rowRes] = await Promise.all([
-        fetch(`${base}&range=1:1`, { credentials: 'include', cache: 'no-store' }),
-        fetch(`${base}&range=${rowNum}:${rowNum}`, { credentials: 'include', cache: 'no-store' })
-      ]);
-      if (!hdrRes.ok || !rowRes.ok) {
-        return { ok: false, reason: 'fetch_failed', error: `Google Sheets read returned HTTP ${rowRes.status}` };
+      const dt = new DataTransfer();
+      if (html) dt.setData('text/html', html);
+      dt.setData('text/plain', tsv);
+
+      // Focus Sheets' hidden input target so its paste listener is active even when Side Panel had focus
+      try { target.focus({ preventScroll: true }); } catch (_) {}
+
+      const pasteEv = new ClipboardEvent('paste', {
+        bubbles: true,
+        cancelable: true,
+        clipboardData: dt
+      });
+      target.dispatchEvent(pasteEv);
+
+      // Wait briefly for Google Sheets to apply the multi-column paste (Name Box expands e.g. A2 -> A2:IG2)
+      await new Promise((r) => setTimeout(r, 140));
+      const afterPasteCell = readNameBoxValue();
+      const rangeExpanded = Boolean(afterPasteCell && afterPasteCell.includes(':'));
+      const cellChanged = Boolean(afterPasteCell && startCell && afterPasteCell !== startCell);
+      const inserted = rangeExpanded || cellChanged;
+
+      let nextCell = afterPasteCell || startCell;
+      if (inserted && autoAdvance) {
+        const downOpts = {
+          key: 'ArrowDown',
+          code: 'ArrowDown',
+          keyCode: 40,
+          which: 40,
+          bubbles: true,
+          cancelable: true
+        };
+        target.dispatchEvent(new KeyboardEvent('keydown', downOpts));
+        target.dispatchEvent(new KeyboardEvent('keyup', downOpts));
+        await new Promise((r) => setTimeout(r, 90));
+        nextCell = readNameBoxValue() || nextCell;
       }
-      let [headerCsv, rowCsv] = await Promise.all([hdrRes.text(), rowRes.text()]);
-      // Guard against HTML login redirect pages
-      if (/^\s*<!doctype html/i.test(rowCsv) || /^\s*<html/i.test(rowCsv)) {
-        return { ok: false, reason: 'auth_html', error: 'Could not read sheet directly — click the row number, press Cmd+C, and click Plot.' };
-      }
-      // If Row 1 wasn't the LFA header row (e.g. title banner on Row 1, headers on Row 2), probe Row 2 as a single-row fetch
-      if (!/px_0/i.test(headerCsv) && rowNum > 2) {
-        const hdr2Res = await fetch(`${base}&range=2:2`, { credentials: 'include', cache: 'no-store' });
-        if (hdr2Res.ok) {
-          const hdr2Csv = await hdr2Res.text();
-          if (/px_0/i.test(hdr2Csv)) headerCsv = hdr2Csv;
-        }
-      }
-      return {
-        ok: true,
-        source: 'google_sheets',
-        rowNum,
-        cellRef,
-        headerCsv,
-        rowCsv
-      };
+
+      return { inserted, startCell, afterPasteCell, nextCell };
     } catch (err) {
-      return { ok: false, reason: 'network_error', error: err.message || String(err) };
+      return { inserted: false, reason: err.message || 'dispatch_failed' };
     }
   }
 
@@ -237,15 +298,28 @@
       if (msg.type === 'FIA_SHOW_TOAST') {
         showCornerToast(Boolean(msg.ok), msg.text || '');
       } else if (msg.type === 'FIA_WRITE_CLIPBOARD_AND_TOAST') {
-        // Only write from the frame that owns focus (or top frame) to avoid duplicate clipboard writes
-        if (document.hasFocus() || window.top === window) {
-          if (msg.tsv) writeClipboardInFocusedTab(msg.tsv, msg.html || '');
+        if (window.top !== window) {
+          if (document.hasFocus() && msg.tsv) writeClipboardInFocusedTab(msg.tsv, msg.html || '');
+          return;
         }
-        showCornerToast(Boolean(msg.ok), msg.text || '');
-      } else if (msg.type === 'FIA_FETCH_SELECTED_ROW') {
-        if (window.top !== window) return; // Only top frame responds
-        fetchSelectedGoogleSheetRow().then(sendResponse);
+        (async () => {
+          if (msg.tsv) {
+            await writeClipboardInFocusedTab(msg.tsv, msg.html || '');
+          }
+          let insertRes = { inserted: false };
+          if (msg.autoInsert && msg.tsv) {
+            insertRes = await autoInsertIntoGoogleSheets(msg.tsv, msg.html || '', Boolean(msg.autoAdvance));
+          }
+          const toastText = insertRes.inserted
+            ? `✓ Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} (also copied)`
+            : (msg.text || '');
+          showCornerToast(Boolean(msg.ok), toastText);
+          sendResponse({ ok: true, ...insertRes });
+        })();
         return true; // Async sendResponse
+      } else if (msg.type === 'FIA_GET_SHEET_CURSOR') {
+        if (window.top !== window) return;
+        sendResponse(readGoogleSheetCursor());
       }
     });
   }
