@@ -52,7 +52,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         type: msg.type === 'FIA_CLIPBOARD_AND_TOAST_TO_TAB' ? 'FIA_WRITE_CLIPBOARD_AND_TOAST' : 'FIA_SHOW_TOAST',
         ok: Boolean(msg.ok),
         text: msg.text || '',
-        tsv: msg.tsv || ''
+        tsv: msg.tsv || '',
+        html: msg.html || ''
       }).catch(() => {});
     };
     if (msg.tabId) {

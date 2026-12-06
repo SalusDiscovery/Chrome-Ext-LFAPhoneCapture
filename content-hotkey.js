@@ -123,9 +123,18 @@
     }, 2200);
   }
 
-  async function writeClipboardInFocusedTab(text) {
+  async function writeClipboardInFocusedTab(text, html) {
     if (!text) return false;
     try {
+      if (html && navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([html], { type: 'text/html' }),
+            'text/plain': new Blob([text], { type: 'text/plain' })
+          })
+        ]);
+        return true;
+      }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
         return true;
@@ -138,7 +147,14 @@
       document.body.appendChild(ta);
       ta.focus();
       ta.select();
+      const onCopy = (ev) => {
+        ev.preventDefault();
+        ev.clipboardData.setData('text/plain', text);
+        if (html) ev.clipboardData.setData('text/html', html);
+      };
+      document.addEventListener('copy', onCopy, { once: true });
       const ok = document.execCommand('copy');
+      document.removeEventListener('copy', onCopy);
       ta.remove();
       return ok;
     } catch (_) {
@@ -154,7 +170,7 @@
       } else if (msg.type === 'FIA_WRITE_CLIPBOARD_AND_TOAST') {
         // Only write from the frame that owns focus (or top frame) to avoid duplicate clipboard writes
         if (document.hasFocus() || window.top === window) {
-          if (msg.tsv) writeClipboardInFocusedTab(msg.tsv);
+          if (msg.tsv) writeClipboardInFocusedTab(msg.tsv, msg.html || '');
         }
         showCornerToast(Boolean(msg.ok), msg.text || '');
       }

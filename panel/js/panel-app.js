@@ -194,8 +194,18 @@
     toastTimer = setTimeout(() => elToast.classList.remove('show'), 3600);
   }
 
-  async function writeClipboardLocal(text) {
+  async function writeClipboardLocal(text, html) {
+    const richHtml = html || (text && text.includes('\t') ? FMT.tsvToHtmlTable(text) : '');
     try {
+      if (richHtml && navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([
+          new ClipboardItem({
+            'text/html': new Blob([richHtml], { type: 'text/html' }),
+            'text/plain': new Blob([text], { type: 'text/plain' })
+          })
+        ]);
+        return true;
+      }
       if (navigator.clipboard && navigator.clipboard.writeText) {
         await navigator.clipboard.writeText(text);
         return true;
@@ -208,7 +218,14 @@
       document.body.appendChild(ta);
       ta.focus();
       ta.select();
+      const onCopy = (ev) => {
+        ev.preventDefault();
+        ev.clipboardData.setData('text/plain', text);
+        if (richHtml) ev.clipboardData.setData('text/html', richHtml);
+      };
+      document.addEventListener('copy', onCopy, { once: true });
       const ok = document.execCommand('copy');
+      document.removeEventListener('copy', onCopy);
       ta.remove();
       return ok;
     } catch (_) {
@@ -451,14 +468,16 @@
       : 'Captured';
     const toastMsg = `✓ Phone captured ${rowRes.captureId} (${shortStats}) — Press Cmd+V, ↓`;
 
-    // Write directly to PC clipboard (local + active spreadsheet tab relay!)
-    await writeClipboardLocal(rowRes.tsv);
+    // Write directly to PC clipboard as dual-MIME (text/html <table> + text/plain TSV)
+    // so plain Cmd+V splits cleanly across columns in Google Sheets, Apple Numbers, AND Excel!
+    await writeClipboardLocal(rowRes.tsv, rowRes.html);
     if (isExt) {
       chrome.runtime.sendMessage({
         type: 'FIA_CLIPBOARD_AND_TOAST_TO_TAB',
         tabId: pendingRemoteTabId,
         ok: true,
         tsv: rowRes.tsv,
+        html: rowRes.html,
         text: toastMsg
       }).catch(() => {});
     }

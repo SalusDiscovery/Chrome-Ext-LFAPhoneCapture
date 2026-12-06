@@ -431,14 +431,40 @@
     return {
       cols,
       tsv: cols.join('\t'),
+      html: rowsToHtmlTable([cols]),
       captureId,
       timestamp,
       slice
     };
   }
 
+  function escHtml(v) {
+    return String(v === null || v === undefined ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function rowsToHtmlTable(rows2D) {
+    const trs = rows2D.map((cols) =>
+      `<tr>${cols.map((c) => `<td>${escHtml(c)}</td>`).join('')}</tr>`
+    ).join('');
+    return `<meta charset="utf-8"><table><tbody>${trs}</tbody></table>`;
+  }
+
+  function tsvToHtmlTable(tsvStr) {
+    if (!tsvStr) return '';
+    const rows = String(tsvStr).split(/\r?\n/).map((line) => line.split('\t'));
+    return rowsToHtmlTable(rows);
+  }
+
   function formatHeaderTsv(packet, options) {
     return buildHeaderColumns(packet, options).join('\t');
+  }
+
+  function formatHeaderHtml(packet, options) {
+    return rowsToHtmlTable([buildHeaderColumns(packet, options)]);
   }
 
   function formatRowTsv(packet, vectors, options) {
@@ -454,7 +480,10 @@
     evaluateSpanSuggestion,
     buildHeaderColumns,
     buildRowColumns,
+    rowsToHtmlTable,
+    tsvToHtmlTable,
     formatHeaderTsv,
+    formatHeaderHtml,
     formatRowTsv
   };
 
