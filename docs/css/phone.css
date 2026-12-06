@@ -121,7 +121,9 @@ html, body {
   cursor: pointer;
 }
 .btn-primary { background: var(--accent); border-color: #38bdf8; color: #fff; }
-.btn-guide { background: #1e1b4b; border-color: #6366f1; color: #e0e7ff; min-width: 78px; }
+.btn-guide { background: #1e1b4b; border-color: #6366f1; color: #e0e7ff; min-width: 74px; }
+.btn-torch { background: #1e293b; border-color: #475569; color: #cbd5e1; min-width: 64px; }
+.btn-torch.torch-on { background: #854d0e; border-color: #facc15; color: #fef08a; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* Strictly fixed-height video frame so plot never jumps */
@@ -135,14 +137,12 @@ html, body {
   border: 1px solid var(--border);
 }
 
-.stage video,
-.stage canvas#photoCanvas {
+.stage video {
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
 }
-.stage canvas#photoCanvas { display: none; }
 .stage .overlay-layer { position: absolute; inset: 0; pointer-events: none; }
 
 /* Single compact overlaid message badge in the top-left corner of the video feed */

@@ -20,6 +20,7 @@
       this.stream = null;
       this.devices = [];
       this.activeDeviceId = null;
+      this.torchOn = false;
     }
 
     async listDevices(probeIfMasked) {
@@ -79,11 +80,37 @@
       return {
         label: track ? track.label : 'Camera',
         width: this.videoEl ? this.videoEl.videoWidth : 0,
-        height: this.videoEl ? this.videoEl.videoHeight : 0
+        height: this.videoEl ? this.videoEl.videoHeight : 0,
+        torchSupported: this.getTorchSupported()
       };
     }
 
+    getTorchSupported() {
+      try {
+        const track = this.stream && this.stream.getVideoTracks()[0];
+        if (!track || typeof track.getCapabilities !== 'function') return false;
+        const caps = track.getCapabilities();
+        return Boolean(caps && caps.torch);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async setTorch(on) {
+      const want = Boolean(on);
+      try {
+        const track = this.stream && this.stream.getVideoTracks()[0];
+        if (!track || typeof track.applyConstraints !== 'function') return false;
+        await track.applyConstraints({ advanced: [{ torch: want }] });
+        this.torchOn = want;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
     stop() {
+      this.torchOn = false;
       if (this.stream) {
         this.stream.getTracks().forEach(t => t.stop());
         this.stream = null;

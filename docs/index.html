@@ -22,14 +22,14 @@
         <button id="btnGuideToggle" type="button" class="btn btn-guide" title="Switch guide: Landscape / Portrait / Auto">
           ⇄ Land
         </button>
+        <button id="btnTorch" type="button" class="btn btn-torch" title="Toggle rear camera light (torch)" disabled>
+          Light
+        </button>
         <button id="btnToggleCam" type="button" class="btn btn-primary">Start</button>
-        <button id="btnPhoto" type="button" class="btn">Photo</button>
-        <input id="photoInput" type="file" accept="image/*" hidden />
       </div>
 
       <div class="stage">
         <video id="videoEl" playsinline muted></video>
-        <canvas id="photoCanvas"></canvas>
         <div id="overlayLayer" class="overlay-layer"></div>
         <!-- Single non-jittering message overlay in the top-left corner of the video feed -->
         <div id="videoCornerMsg" class="video-corner-msg">Ready — start camera</div>

@@ -15,12 +15,10 @@
   const elVideoCornerMsg = $('videoCornerMsg');
   const elCamSelect = $('camSelect');
   const elBtnGuideToggle = $('btnGuideToggle');
+  const elBtnTorch = $('btnTorch');
   const elBtnToggleCam = $('btnToggleCam');
   const elBtnHeroStart = $('btnHeroStart');
-  const elBtnPhoto = $('btnPhoto');
-  const elPhotoInput = $('photoInput');
   const elVideo = $('videoEl');
-  const elPhotoCanvas = $('photoCanvas');
   const elOverlayLayer = $('overlayLayer');
   const elStageCta = $('stageCta');
   const elLivePlot = $('livePlot');
@@ -36,7 +34,7 @@
   let camera = null;
   let stream = null;
   let camRunning = false;
-  let photoMode = false;
+  let torchWanted = true; // Auto-enable rear camera light for consistent LFA illumination
   let lastPacket = null;
   let lastVectors = null;
   let lastTelemetryMs = 0;
@@ -97,10 +95,6 @@
     if (stream && stream.ready) {
       await stream.updateConfig(lfaConfig);
       await stream.reset();
-      if (photoMode && elPhotoCanvas.width > 0) {
-        const res = await stream.analyzeElementOnce(elPhotoCanvas);
-        handleWasmResult(res.packet, res.vectors);
-      }
     }
     showCornerAlert('track', `Guide: ${orient.toUpperCase()}`, 1400);
     if (notifyPc && isLinkReady()) {
@@ -161,12 +155,12 @@
     const hasStrip = Boolean(lastPacket && lastPacket.data && lastPacket.data.control);
     const isLocked = Boolean(lastPacket && lastPacket.status && String(lastPacket.status.state || '').toLowerCase() === 'locked');
     elBtnCaptureSend.disabled = !connected || !hasStrip;
-    elBtnCaptureSend.classList.toggle('ready-lock', connected && (isLocked || (photoMode && hasStrip)));
+    elBtnCaptureSend.classList.toggle('ready-lock', connected && isLocked);
     if (!connected) {
       elBtnCaptureSend.textContent = 'WAITING FOR PC LINK...';
     } else if (!hasStrip) {
       elBtnCaptureSend.textContent = 'ALIGN STRIP IN GUIDE...';
-    } else if (isLocked || photoMode) {
+    } else if (isLocked) {
       elBtnCaptureSend.textContent = 'CAPTURE → PC CLIPBOARD';
     } else {
       elBtnCaptureSend.textContent = requireLocked ? 'HOLD STEADY TO LOCK...' : 'CAPTURE → PC CLIPBOARD';
@@ -252,7 +246,7 @@
     }
     const mustLock = (typeof forceRequireLocked === 'boolean') ? forceRequireLocked : requireLocked;
     const stateStr = String(lastPacket.status?.state || '').toLowerCase();
-    if (mustLock && !photoMode && stateStr !== 'locked') {
+    if (mustLock && stateStr !== 'locked') {
       playBeep(false);
       const reason = `Strip ${stateStr.toUpperCase()} — hold steady to LOCK.`;
       showCornerAlert('warn', reason);
@@ -331,11 +325,16 @@
     } catch (_) {}
   }
 
+  function updateTorchUI() {
+    const supported = Boolean(camera && camRunning && camera.getTorchSupported());
+    elBtnTorch.disabled = !supported;
+    const on = Boolean(supported && camera.torchOn);
+    elBtnTorch.classList.toggle('torch-on', on);
+    elBtnTorch.textContent = on ? 'Light On' : 'Light';
+  }
+
   async function startCamera() {
     if (!camera) await refreshCameras(false);
-    photoMode = false;
-    elPhotoCanvas.style.display = 'none';
-    elVideo.style.display = 'block';
     elStageCta.style.display = 'none';
     try {
       await camera.start(elCamSelect.value || undefined);
@@ -344,6 +343,13 @@
       camRunning = true;
       elBtnToggleCam.textContent = 'Stop';
       elBtnToggleCam.classList.remove('btn-primary');
+
+      // Auto-turn on camera light (torch) for even, shadow-free LFA illumination when supported!
+      if (torchWanted && camera.getTorchSupported()) {
+        await camera.setTorch(true);
+      }
+      updateTorchUI();
+
       if (stream && stream.ready) {
         await stream.reset();
         stream.startVideo(elVideo);
@@ -360,31 +366,8 @@
     camRunning = false;
     elBtnToggleCam.textContent = 'Start';
     elBtnToggleCam.classList.add('btn-primary');
-    if (!photoMode) elStageCta.style.display = 'flex';
-  }
-
-  async function loadPhoto(file) {
-    if (!file) return;
-    stopCamera();
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = async () => {
-      URL.revokeObjectURL(url);
-      elPhotoCanvas.width = img.naturalWidth;
-      elPhotoCanvas.height = img.naturalHeight;
-      elPhotoCanvas.getContext('2d').drawImage(img, 0, 0);
-      photoMode = true;
-      elVideo.style.display = 'none';
-      elPhotoCanvas.style.display = 'block';
-      elStageCta.style.display = 'none';
-      if (stream && stream.ready) {
-        await stream.reset();
-        const msg = await stream.analyzeElementOnce(elPhotoCanvas);
-        handleWasmResult(msg.packet, msg.vectors);
-        showCornerAlert('ok', 'Photo analyzed — tap CAPTURE');
-      }
-    };
-    img.src = url;
+    updateTorchUI();
+    elStageCta.style.display = 'flex';
   }
 
   // --- P2P Connection from QR URL ---
@@ -430,11 +413,6 @@
             updateGuideButtonUI();
             if (stream && stream.ready) {
               await stream.updateConfig(lfaConfig);
-              if (photoMode && elPhotoCanvas.width > 0) {
-                await stream.reset();
-                const res = await stream.analyzeElementOnce(elPhotoCanvas);
-                handleWasmResult(res.packet, res.vectors);
-              }
             }
           }
           if (typeof msg.requireLocked === 'boolean') {
@@ -457,16 +435,16 @@
     const next = GUIDE_CYCLE[(idx + 1) % GUIDE_CYCLE.length];
     applyGuideOrientation(next.value, true);
   });
+  elBtnTorch.addEventListener('click', async () => {
+    if (!camera || !camRunning) return;
+    torchWanted = !camera.torchOn;
+    const ok = await camera.setTorch(torchWanted);
+    updateTorchUI();
+    showCornerAlert(ok ? 'ok' : 'warn', ok ? (camera.torchOn ? 'Camera light ON' : 'Camera light OFF') : 'Torch not supported on this browser', 1400);
+  });
   elBtnToggleCam.addEventListener('click', () => (camRunning ? stopCamera() : startCamera()));
   elBtnHeroStart.addEventListener('click', () => startCamera());
   elCamSelect.addEventListener('change', () => { if (camRunning) startCamera(); });
-  elBtnPhoto.addEventListener('click', () => elPhotoInput.click());
-  elPhotoInput.addEventListener('change', () => {
-    if (elPhotoInput.files && elPhotoInput.files[0]) {
-      loadPhoto(elPhotoInput.files[0]);
-      elPhotoInput.value = '';
-    }
-  });
   elBtnCaptureSend.addEventListener('click', () => sendCaptureToPc());
 
   // Boot
