@@ -162,8 +162,66 @@
     }
   }
 
+  /**
+   * Read the currently selected row directly from Google Sheets using the active cell's
+   * Name Box (#t-name-box) + same-origin authenticated gviz/tq CSV range fetch (zero OAuth,
+   * works on private sheets, downloads only the header row + selected row!).
+   */
+  async function fetchSelectedGoogleSheetRow() {
+    if (location.hostname !== 'docs.google.com') {
+      return { ok: false, reason: 'not_google_sheets' };
+    }
+    const pathMatch = /^(\/spreadsheets(?:\/u\/\d+)?\/d\/[^/]+)/.exec(location.pathname);
+    if (!pathMatch) {
+      return { ok: false, reason: 'not_google_sheets' };
+    }
+
+    const nameBox =
+      document.getElementById('t-name-box') ||
+      document.querySelector('input[aria-label*="Name box" i]') ||
+      document.querySelector('.waffle-name-box input');
+    const cellRef = nameBox ? String(nameBox.value || '').trim() : '';
+    const rowMatch = /(\d+)/.exec(cellRef);
+    if (!rowMatch) {
+      return { ok: false, reason: 'no_cell_selected', error: 'Click any cell in a data row in Google Sheets first.' };
+    }
+    const rowNum = parseInt(rowMatch[1], 10);
+    if (!Number.isFinite(rowNum) || rowNum < 1) {
+      return { ok: false, reason: 'no_cell_selected', error: 'Could not read selected row number.' };
+    }
+
+    const gidMatch = /[?#&]gid=(\d+)/.exec(`${location.hash}&${location.search}`);
+    const gid = gidMatch ? gidMatch[1] : '0';
+    const base = `${location.origin}${pathMatch[1]}/gviz/tq?tqx=out:csv&headers=0&gid=${encodeURIComponent(gid)}`;
+
+    try {
+      const [hdrRes, rowRes] = await Promise.all([
+        fetch(`${base}&range=1:5`, { credentials: 'include', cache: 'no-store' }),
+        fetch(`${base}&range=${rowNum}:${rowNum}`, { credentials: 'include', cache: 'no-store' })
+      ]);
+      if (!hdrRes.ok || !rowRes.ok) {
+        return { ok: false, reason: 'fetch_failed', error: `Google Sheets read returned HTTP ${rowRes.status}` };
+      }
+      const [headerCsv, rowCsv] = await Promise.all([hdrRes.text(), rowRes.text()]);
+      // Guard against HTML login redirect pages
+      if (/^\s*<!doctype html/i.test(rowCsv) || /^\s*<html/i.test(rowCsv)) {
+        return { ok: false, reason: 'auth_html', error: 'Could not read sheet directly — press Cmd+C on the row and click Plot.' };
+      }
+      return {
+        ok: true,
+        source: 'google_sheets',
+        rowNum,
+        cellRef,
+        headerCsv,
+        rowCsv
+      };
+    } catch (err) {
+      return { ok: false, reason: 'network_error', error: err.message || String(err) };
+    }
+  }
+
   if (chrome && chrome.runtime && chrome.runtime.onMessage) {
-    chrome.runtime.onMessage.addListener((msg) => {
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       if (!msg) return;
       if (msg.type === 'FIA_SHOW_TOAST') {
         showCornerToast(Boolean(msg.ok), msg.text || '');
@@ -173,6 +231,10 @@
           if (msg.tsv) writeClipboardInFocusedTab(msg.tsv, msg.html || '');
         }
         showCornerToast(Boolean(msg.ok), msg.text || '');
+      } else if (msg.type === 'FIA_FETCH_SELECTED_ROW') {
+        if (window.top !== window) return; // Only top frame responds
+        fetchSelectedGoogleSheetRow().then(sendResponse);
+        return true; // Async sendResponse
       }
     });
   }

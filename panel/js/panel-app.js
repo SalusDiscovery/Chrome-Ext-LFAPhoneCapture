@@ -1,14 +1,21 @@
 /**
- * panel-app.js — PC Chrome Side Panel Controller for Chrome-Ext-LFAPhoneCapture.
+ * panel-app.js — Focused PC Chrome Side Panel Controller for Chrome-Ext-LFAPhoneCapture.
  *
- * Manages QR pairing, WebRTC P2P DataChannel (+ encrypted relay fallback),
- * live phone telemetry mirror, incoming phone captures -> PC clipboard + spreadsheet toast,
- * PC remote-capture hotkeys, and First-Acquisition Smart Pixel Span checks.
+ * Primary workflow above the fold:
+ *   - Connection indicator & QR pairing
+ *   - Remote capture button + global spreadsheet quick-key
+ *   - Persistent "Last Copied" notification card (timestamp, KPIs, thumbnail, sparkline)
+ * Below:
+ *   - Clean linear categorized settings synced live to the paired phone.
  */
 (function() {
   'use strict';
 
   const SETTINGS_KEY = 'fia_phone_capture_settings_v1';
+  const ROOM_KEY = 'fia_phone_capture_room_v1';
+  const DEFAULT_PHONE_URL = 'https://salusdiscovery.github.io/Chrome-Ext-LFAPhoneCapture/';
+  const LEGACY_PLACEHOLDER_URL = 'https://jaywarrick.github.io/Chrome-Ext-LFAPhoneCapture/';
+
   const HK = window.FIAHotkeyUtil;
   const FMT = window.LFARowFormatter;
   const P2P = window.FIAP2P;
@@ -16,53 +23,90 @@
   const isExt = Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
 
   const $ = (id) => document.getElementById(id);
+
+  // Header & QR
+  const elBrandDot = $('brandDot');
   const elLinkBadge = $('linkBadge');
   const elStripBadge = $('stripBadge');
-  const elHotkeyBadge = $('hotkeyBadge');
-  const elBtnHotkeyLabel = $('btnHotkeyLabel');
   const elLinkDetail = $('linkDetail');
   const elQrBody = $('qrBody');
   const elQrFrame = $('qrFrame');
   const elBtnToggleQr = $('btnToggleQr');
   const elBtnNewRoom = $('btnNewRoom');
   const elBtnCopyPairUrl = $('btnCopyPairUrl');
-  const elBtnOpenLocalSim = $('btnOpenLocalSim');
-  const elLivePlot = $('livePlot');
-  const elCapturePlot = $('capturePlot');
-  const elCaptureBox = $('captureBox');
+
+  // Remote capture, sheet plotter & toast
   const elBtnRemoteCapture = $('btnRemoteCapture');
-  const elBtnCopyHeader = $('btnCopyHeader');
-  const elChkRequireLocked = $('chkRequireLocked');
-  const elChkChime = $('chkChime');
-  const elColCountLabel = $('colCountLabel');
+  const elBtnPlotRow = $('btnPlotRow');
+  const elBtnHotkeyLabel = $('btnHotkeyLabel');
+  const elEmptyHotkeyLabel = $('emptyHotkeyLabel');
   const elToast = $('toastBanner');
 
+  const elSheetPlotCard = $('sheetPlotCard');
+  const elSheetPlotTitle = $('sheetPlotTitle');
+  const elSheetPlotMeta = $('sheetPlotMeta');
+  const elBtnSheetAsinh = $('btnSheetAsinh');
+  const elBtnCloseSheetPlot = $('btnCloseSheetPlot');
+  const elSheetRowPlot = $('sheetRowPlot');
+
+  // Last Copied notification card
+  const elCopiedCard = $('copiedCard');
+  const elCopiedTimestamp = $('copiedTimestamp');
+  const elCopiedEmpty = $('copiedEmpty');
+  const elCopiedBody = $('copiedBody');
+  const elCopiedId = $('copiedId');
+  const elCopiedColInfo = $('copiedColInfo');
+  const elKpiTPeak = $('kpiTPeak');
+  const elKpiCPeak = $('kpiCPeak');
+  const elKpiTCPeak = $('kpiTCPeak');
+  const elKpiTAuc = $('kpiTAuc');
+  const elKpiCAuc = $('kpiCAuc');
+  const elKpiTCAuc = $('kpiTCAuc');
+  const elCopiedThumbWrap = $('copiedThumbWrap');
+  const elCopiedThumbImg = $('copiedThumbImg');
+  const elCopiedSparkline = $('copiedSparkline');
+  const elBtnRecopyLast = $('btnRecopyLast');
+  const elBtnCopyHeader = $('btnCopyHeader');
+  const elBtnCopyAll = $('btnCopyAll');
+  const elHistoryCount = $('historyCount');
+
+  // Span alert
   const elSpanAlert = $('spanAlert');
   const elSpanAlertReasons = $('spanAlertReasons');
   const elSpanAlertSuggestion = $('spanAlertSuggestion');
   const elBtnApplySpan = $('btnApplySpan');
   const elBtnIgnoreSpan = $('btnIgnoreSpan');
 
-  const elInPhoneUrl = $('inPhoneUrl');
-  const elInSignalServer = $('inSignalServer');
+  // Linear Categorized Settings
+  const elChkRequireLocked = $('chkRequireLocked');
+  const elChkChime = $('chkChime');
   const elHotkeyPreset = $('hotkeyPresetSelect');
   const elBtnRecordHotkey = $('btnRecordHotkey');
+
+  const elSelVectorSource = $('selVectorSource');
   const elInPxTestSide = $('inPxTestSide');
   const elInPxOtherSide = $('inPxOtherSide');
-  const elSelVectorSource = $('selVectorSource');
+  const elColCountLabel = $('colCountLabel');
   const elBtnRearmSpan = $('btnRearmSpan');
-  const elSelRollingN = $('selRollingN');
-  const elSelEsd = $('selEsd');
-  const elSelLocalBg = $('selLocalBg');
+
   const elSelGuide = $('selGuide');
   const elSelConjugate = $('selConjugate');
   const elInTestOffset = $('inTestOffset');
+  const elInTestMinDist = $('inTestMinDist');
+  const elInBetaModeT = $('inBetaModeT');
   const elInTestSigma = $('inTestSigma');
+  const elInMagentaPenalty = $('inMagentaPenalty');
   const elInMadMult = $('inMadMult');
 
-  const elHistoryCount = $('historyCount');
-  const elHistoryList = $('historyList');
-  const elBtnCopyAll = $('btnCopyAll');
+  const elSelRollingN = $('selRollingN');
+  const elSelEsd = $('selEsd');
+  const elSelLocalBg = $('selLocalBg');
+  const elInLockDevPct = $('inLockDevPct');
+  const elChkLockZeroOutliers = $('chkLockZeroOutliers');
+
+  const elInPhoneUrl = $('inPhoneUrl');
+  const elInSignalServer = $('inSignalServer');
+  const elBtnOpenLocalSim = $('btnOpenLocalSim');
   const elBtnClearHistory = $('btnClearHistory');
 
   let link = null;
@@ -76,11 +120,9 @@
   let recordingHotkey = false;
   let audioCtx = null;
   let pendingRemoteTabId = null;
+  let sheetPlotAsinh = false;
+  let lastPlottedSheet = null;
 
-  const DEFAULT_PHONE_URL = 'https://salusdiscovery.github.io/Chrome-Ext-LFAPhoneCapture/';
-  const LEGACY_PLACEHOLDER_URL = 'https://jaywarrick.github.io/Chrome-Ext-LFAPhoneCapture/';
-
-  const ROOM_KEY = 'fia_phone_capture_room_v1';
   const state = {
     phoneBaseUrl: DEFAULT_PHONE_URL,
     signalServer: P2P.DEFAULT_SIGNAL_SERVER,
@@ -103,7 +145,10 @@
       test_beta_mode_t: 0.2,
       test_use_beta: true,
       test_search_sigma_mm: 1.0,
+      magenta_ratio_penalty: 2.0,
       min_peak_mad_mult: 3.5,
+      lock_max_ctrl_rel_dev: 0.03,
+      lock_require_zero_outliers: true,
       compute_auc: true
     }
   };
@@ -239,42 +284,54 @@
     }
   }
 
-  function updateColCount() {
-    const cols = FMT.buildHeaderColumns(lastLivePacket, {
+  function currentFormatOpts(extra) {
+    return Object.assign({
       pxTestSide: state.pxTestSide,
       pxOtherSide: state.pxOtherSide,
       vectorSource: state.vectorSource
-    });
+    }, extra || {});
+  }
+
+  function updateColCount() {
+    const cols = FMT.buildHeaderColumns(lastLivePacket, currentFormatOpts());
     elColCountLabel.textContent = `${cols.length} cols (${state.pxTestSide}+1+${state.pxOtherSide} px)`;
   }
 
   function updateHotkeyUI() {
     const lbl = HK.formatHotkeyLabel(state.hotkey);
-    elHotkeyBadge.textContent = lbl;
     elBtnHotkeyLabel.textContent = lbl;
+    elEmptyHotkeyLabel.textContent = lbl;
     const preset = HK.PRESETS.find((p) => p.label === lbl);
     elHotkeyPreset.value = preset ? preset.id : 'custom';
   }
 
   function syncInputsFromState() {
-    elInPhoneUrl.value = state.phoneBaseUrl;
-    elInSignalServer.value = state.signalServer;
-    updateHotkeyUI();
-    elInPxTestSide.value = String(state.pxTestSide);
-    elInPxOtherSide.value = String(state.pxOtherSide);
-    elSelVectorSource.value = state.vectorSource;
     elChkRequireLocked.checked = state.requireLocked;
     elChkChime.checked = state.chime;
+    updateHotkeyUI();
+
+    elSelVectorSource.value = state.vectorSource;
+    elInPxTestSide.value = String(state.pxTestSide);
+    elInPxOtherSide.value = String(state.pxOtherSide);
 
     const c = state.lfaConfig;
-    elSelRollingN.value = String(c.rolling_frames);
-    elSelEsd.value = String(c.rolling_outlier_confidence);
-    elSelLocalBg.value = c.local_bg_mode;
     elSelGuide.value = c.guide_orientation;
     elSelConjugate.value = c.conjugate_color;
     elInTestOffset.value = String(c.test_offset_mm);
+    elInTestMinDist.value = String(c.test_min_dist_mm ?? 3.5);
+    elInBetaModeT.value = String(c.test_beta_mode_t ?? 0.2);
     elInTestSigma.value = String(c.test_search_sigma_mm);
+    elInMagentaPenalty.value = String(c.magenta_ratio_penalty ?? 2.0);
     elInMadMult.value = String(c.min_peak_mad_mult);
+
+    elSelRollingN.value = String(c.rolling_frames);
+    elSelEsd.value = String(c.rolling_outlier_confidence);
+    elSelLocalBg.value = c.local_bg_mode;
+    elInLockDevPct.value = String(Math.round((c.lock_max_ctrl_rel_dev ?? 0.03) * 1000) / 10);
+    elChkLockZeroOutliers.checked = c.lock_require_zero_outliers !== false;
+
+    elInPhoneUrl.value = state.phoneBaseUrl;
+    elInSignalServer.value = state.signalServer;
     updateColCount();
   }
 
@@ -296,22 +353,6 @@
     } catch (e) {
       elQrFrame.textContent = `QR Error: ${e.message}`;
     }
-  }
-
-  async function dataUrlToCropObject(dataUrl, cropMeta) {
-    if (!dataUrl) return null;
-    return new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth;
-        canvas.height = img.naturalHeight;
-        canvas.getContext('2d').drawImage(img, 0, 0);
-        resolve(Object.assign({ canvas }, cropMeta || {}));
-      };
-      img.onerror = () => resolve(null);
-      img.src = dataUrl;
-    });
   }
 
   function reconstructFloatVectors(plainVecs) {
@@ -366,6 +407,7 @@
       onStateChange: (mode, detail) => {
         elLinkDetail.textContent = detail;
         if (mode === 'p2p') {
+          elBrandDot.className = 'brand-dot dot-p2p';
           elLinkBadge.textContent = 'P2P WI-FI';
           elLinkBadge.className = 'pill pill-p2p';
           elBtnRemoteCapture.disabled = false;
@@ -373,6 +415,7 @@
           pushConfigToPhone();
           playChime(true);
         } else if (mode === 'relay') {
+          elBrandDot.className = 'brand-dot dot-relay';
           elLinkBadge.textContent = 'E2E RELAY';
           elLinkBadge.className = 'pill pill-relay';
           elBtnRemoteCapture.disabled = false;
@@ -380,12 +423,16 @@
           pushConfigToPhone();
           playChime(true);
         } else if (mode === 'connecting') {
+          elBrandDot.className = 'brand-dot dot-warn';
           elLinkBadge.textContent = 'PAIRING...';
           elLinkBadge.className = 'pill pill-warn';
           elBtnRemoteCapture.disabled = true;
         } else {
+          elBrandDot.className = 'brand-dot dot-wait';
           elLinkBadge.textContent = 'WAIT QR';
           elLinkBadge.className = 'pill pill-wait';
+          elStripBadge.textContent = 'IDLE';
+          elStripBadge.className = 'pill';
           elBtnRemoteCapture.disabled = true;
         }
       },
@@ -416,9 +463,6 @@
         stateStr === 'tracking' ? 'pill-relay' :
         stateStr === 'degraded' ? 'pill-warn' : ''
       );
-      const vecs = reconstructFloatVectors(msg.vectors);
-      const crop = msg.cropDataUrl ? await dataUrlToCropObject(msg.cropDataUrl, msg.cropMeta) : null;
-      elLivePlot.update(msg.packet, vecs, crop);
       updateColCount();
       return;
     }
@@ -452,30 +496,74 @@
     }
   }
 
+  function fmtKpi(v, dec) {
+    return (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(dec) : '—';
+  }
+
+  function updateCopiedCard(entry) {
+    elHistoryCount.textContent = String(sessionCaptures.length);
+    elBtnCopyAll.disabled = sessionCaptures.length === 0;
+    elBtnClearHistory.disabled = sessionCaptures.length === 0;
+    elBtnRecopyLast.disabled = !entry;
+
+    if (!entry) {
+      elCopiedCard.classList.remove('has-data', 'copied-flash');
+      elCopiedTimestamp.textContent = 'Waiting for capture...';
+      elCopiedEmpty.hidden = false;
+      elCopiedBody.hidden = true;
+      return;
+    }
+
+    const ctrl = entry.packet?.data?.control || {};
+    const t = entry.packet?.data?.lines?.[0] || {};
+
+    elCopiedCard.classList.add('has-data');
+    elCopiedTimestamp.textContent = entry.timestamp;
+    elCopiedEmpty.hidden = true;
+    elCopiedBody.hidden = false;
+
+    elCopiedId.textContent = entry.id;
+    elCopiedColInfo.textContent = `${entry.colCount} cols · Ready to Cmd+V`;
+
+    elKpiTPeak.textContent = fmtKpi(t.signal, 1);
+    elKpiCPeak.textContent = fmtKpi(ctrl.signal, 1);
+    elKpiTCPeak.textContent = fmtKpi(t.ratio_to_control, 3);
+    elKpiTAuc.textContent = fmtKpi(t.auc, 0);
+    elKpiCAuc.textContent = fmtKpi(ctrl.auc, 0);
+    elKpiTCAuc.textContent = fmtKpi(t.auc_ratio_to_control, 3);
+
+    if (entry.cropDataUrl) {
+      elCopiedThumbImg.src = entry.cropDataUrl;
+      elCopiedThumbWrap.hidden = false;
+    } else {
+      elCopiedThumbWrap.hidden = true;
+    }
+    elCopiedSparkline.textContent = entry.sparkline || '';
+    elCopiedSparkline.hidden = !entry.sparkline;
+
+    // Visual flash pulse indicating fresh data landed on clipboard
+    elCopiedCard.classList.remove('copied-flash');
+    void elCopiedCard.offsetWidth;
+    elCopiedCard.classList.add('copied-flash');
+    setTimeout(() => elCopiedCard.classList.remove('copied-flash'), 1200);
+  }
+
   async function handleIncomingPhoneCapture(msg) {
     const packet = msg.packet;
     const vectors = reconstructFloatVectors(msg.vectors);
-    const crop = msg.cropDataUrl ? await dataUrlToCropObject(msg.cropDataUrl, msg.cropMeta) : null;
 
     captureSeq++;
-    const spanOpts = {
-      pxTestSide: state.pxTestSide,
-      pxOtherSide: state.pxOtherSide,
-      vectorSource: state.vectorSource,
-      seqNum: captureSeq
-    };
+    const spanOpts = currentFormatOpts({ seqNum: captureSeq });
     const rowRes = FMT.formatRowTsv(packet, vectors, spanOpts);
     const headersTsv = FMT.formatHeaderTsv(packet, spanOpts);
 
     const t = packet.data?.lines?.[0];
     const cVal = packet.data?.control?.signal;
     const shortStats = Number.isFinite(cVal)
-      ? `C=${cVal.toFixed(1)}${t ? `, T=${t.signal.toFixed(1)}, T/C=${t.ratio_to_control.toFixed(3)}` : ''}`
+      ? `T=${t ? t.signal.toFixed(1) : '—'}, C=${cVal.toFixed(1)}, T/C=${t ? t.ratio_to_control.toFixed(3) : '—'}`
       : 'Captured';
-    const toastMsg = `✓ Phone captured ${rowRes.captureId} (${shortStats}) — Press Cmd+V, ↓`;
+    const toastMsg = `✓ Copied ${rowRes.captureId} (${shortStats}) — Press Cmd+V, ↓`;
 
-    // Write directly to PC clipboard as dual-MIME (text/html <table> + text/plain TSV)
-    // so plain Cmd+V splits cleanly across columns in Google Sheets, Apple Numbers, AND Excel!
     await writeClipboardLocal(rowRes.tsv, rowRes.html);
     if (isExt) {
       chrome.runtime.sendMessage({
@@ -489,7 +577,6 @@
     }
     pendingRemoteTabId = null;
 
-    // Acknowledge back to phone so phone plays confirmation chime + shows CaptureID
     if (link) {
       link.send({
         type: 'capture_ack',
@@ -499,21 +586,23 @@
     }
 
     playChime(true);
-    showToast(true, toastMsg);
-    elCapturePlot.setResult(packet, crop, null, vectors);
+    showToast(true, `Copied at ${rowRes.timestamp} — Press Cmd+V, ↓`);
 
     const entry = {
       id: rowRes.captureId,
       timestamp: rowRes.timestamp,
       packet,
       vectors,
-      crop,
+      cropDataUrl: msg.cropDataUrl || null,
+      sparkline: rowRes.sparkline || '',
+      colCount: rowRes.cols.length,
       tsv: rowRes.tsv,
+      html: rowRes.html,
       headersTsv,
       shortStats
     };
     sessionCaptures.unshift(entry);
-    renderHistory(entry.id);
+    updateCopiedCard(entry);
 
     // First-Acquisition Smart Span Check
     if (!spanCheckDone) {
@@ -522,9 +611,9 @@
         pendingSpanSuggestion = { check, entry };
         elSpanAlertReasons.innerHTML = check.reasons.map((r) => `<li>${r}</li>`).join('');
         elSpanAlertSuggestion.innerHTML =
-          `Suggested bounds for phone zoom (<strong>${check.ppm.toFixed(1)} px/mm</strong>): ` +
-          `<strong>Test side = ${check.suggestedTestSide} px</strong>, ` +
-          `<strong>Opposite side = ${check.suggestedOtherSide} px</strong>.`;
+          `Suggested for zoom (<strong>${check.ppm.toFixed(1)} px/mm</strong>): ` +
+          `<strong>Test = ${check.suggestedTestSide} px</strong>, ` +
+          `<strong>Opposite = ${check.suggestedOtherSide} px</strong>.`;
         elSpanAlert.classList.add('show');
       } else {
         spanCheckDone = true;
@@ -545,42 +634,6 @@
     }).catch(() => {});
   }
 
-  function renderHistory(activeId) {
-    elHistoryCount.textContent = String(sessionCaptures.length);
-    elBtnCopyAll.disabled = sessionCaptures.length === 0;
-    elBtnClearHistory.disabled = sessionCaptures.length === 0;
-    if (!sessionCaptures.length) {
-      elHistoryList.innerHTML = '<div class="hint" style="text-align:center;padding:8px 0;">Pair your phone and tap Capture to start.</div>';
-      return;
-    }
-    elHistoryList.innerHTML = '';
-    for (const item of sessionCaptures) {
-      const row = document.createElement('div');
-      row.className = 'history-item' + (item.id === activeId ? ' active' : '');
-      row.innerHTML = `
-        <div class="history-meta">
-          <span class="history-id">${item.id}</span>
-          <span class="history-vals">${item.shortStats}</span>
-        </div>
-        <div class="history-btns">
-          <button type="button" class="btn btn-sm" data-act="inspect">View</button>
-          <button type="button" class="btn btn-sm" data-act="copy">Copy</button>
-        </div>
-      `;
-      row.querySelector('[data-act="inspect"]').addEventListener('click', () => {
-        elCapturePlot.setResult(item.packet, item.crop, null, item.vectors);
-        elCaptureBox.open = true;
-        renderHistory(item.id);
-      });
-      row.querySelector('[data-act="copy"]').addEventListener('click', async () => {
-        await writeClipboardLocal(item.tsv);
-        playChime(true);
-        showToast(true, `Re-copied ${item.id} — Press Cmd+V, ↓`);
-      });
-      elHistoryList.appendChild(row);
-    }
-  }
-
   // --- UI Events ---
   elBtnToggleQr.addEventListener('click', () => {
     setQrVisible(elQrBody.classList.contains('collapsed'));
@@ -588,7 +641,7 @@
   elBtnNewRoom.addEventListener('click', () => startNewPairingSession(true));
   elBtnCopyPairUrl.addEventListener('click', async () => {
     await writeClipboardLocal(currentPairingUrl);
-    showToast(true, 'Phone pairing URL copied!');
+    showToast(true, 'Pairing URL copied!');
   });
   elBtnOpenLocalSim.addEventListener('click', () => {
     if (!roomCreds) return;
@@ -603,28 +656,139 @@
     window.open(localUrl, '_blank');
   });
 
-  elBtnRemoteCapture.addEventListener('click', () => requestRemoteCapture(null));
-  elBtnCopyHeader.addEventListener('click', async () => {
-    const hdr = FMT.formatHeaderTsv(lastLivePacket, {
-      pxTestSide: state.pxTestSide,
-      pxOtherSide: state.pxOtherSide,
-      vectorSource: state.vectorSource
+  // --- Pull & Plot Selected Row from Google Sheets (or Clipboard fallback) ---
+  function renderParsedSheetPlot(parsed, sourceLabel) {
+    lastPlottedSheet = { parsed, sourceLabel };
+    elSheetPlotTitle.textContent = `${sourceLabel} · ${parsed.captureId}`;
+    const t = parsed.packet?.data?.lines?.[0];
+    const c = parsed.packet?.data?.control;
+    const stats = `T=${fmtKpi(t?.signal, 1)}  C=${fmtKpi(c?.signal, 1)}  T/C=${fmtKpi(t?.ratio_to_control, 3)}  (${parsed.pxCount} px${parsed.timestamp ? ' · ' + parsed.timestamp : ''})`;
+    elSheetPlotMeta.textContent = stats;
+    elSheetPlotCard.hidden = false;
+
+    elSheetRowPlot.setOptions({
+      yMax: parsed.yMax,
+      asinh: sheetPlotAsinh,
+      asinhCofactor: 5.0
     });
+    elSheetRowPlot.setResult(parsed.packet, null, null, parsed.vectors);
+  }
+
+  async function pullAndPlotSheetRow() {
+    elBtnPlotRow.disabled = true;
+    const prevLbl = elBtnPlotRow.textContent;
+    elBtnPlotRow.textContent = 'Reading...';
+    try {
+      let headerCols = null;
+      let rowCols = null;
+      let sourceLabel = 'Sheet Row';
+      let sheetError = null;
+
+      // Tier 1: Pull currently selected row directly from active Google Sheets tab (zero copy needed!)
+      if (isExt && chrome.runtime && chrome.runtime.sendMessage) {
+        const resp = await new Promise((resolve) => {
+          try {
+            chrome.runtime.sendMessage({ type: 'FIA_READ_ACTIVE_SHEET_ROW' }, (r) => {
+              resolve(chrome.runtime.lastError ? null : r);
+            });
+          } catch (_) {
+            resolve(null);
+          }
+        });
+
+        if (resp && resp.ok && resp.rowCsv) {
+          const hdrRows = FMT.parseCsvText(resp.headerCsv || '');
+          const dataRows = FMT.parseCsvText(resp.rowCsv || '');
+          const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(cell || '').trim()));
+          headerCols = hdrRows.find(looksHeader) || hdrRows[0] || null;
+          rowCols = dataRows[0] || null;
+          sourceLabel = `Row ${resp.rowNum}${resp.cellRef ? ' (' + resp.cellRef + ')' : ''}`;
+
+          if (rowCols && looksHeader(rowCols)) {
+            showToast(false, `Row ${resp.rowNum} is the header row — click a data row and press Plot Sheet Row.`);
+            return;
+          }
+        } else if (resp && resp.error && resp.reason !== 'not_google_sheets' && resp.reason !== 'no_content_script') {
+          sheetError = resp.error;
+        }
+      }
+
+      // Tier 2: Universal clipboard fallback (works for Apple Numbers, Excel, or copied Sheets row)
+      if (!rowCols && navigator.clipboard && navigator.clipboard.readText) {
+        try {
+          const clip = await navigator.clipboard.readText();
+          const parsedClip = FMT.parseClipboardTableText(clip);
+          if (parsedClip && parsedClip.rowCols) {
+            headerCols = parsedClip.headerCols;
+            rowCols = parsedClip.rowCols;
+            sourceLabel = 'Clipboard Row';
+          }
+        } catch (_) {}
+      }
+
+      if (!rowCols) {
+        playChime(false);
+        showToast(false, sheetError || 'Click a data row in Google Sheets (or press Cmd+C on any row in Numbers/Excel) and click Plot Sheet Row.');
+        return;
+      }
+
+      const parsed = FMT.parseSpreadsheetRow(headerCols, rowCols, currentFormatOpts());
+      if (!parsed.ok) {
+        playChime(false);
+        showToast(false, parsed.error || 'Selected row has no LFA profile data.');
+        return;
+      }
+
+      renderParsedSheetPlot(parsed, sourceLabel);
+      playChime(true);
+      showToast(true, `Plotted ${sourceLabel} (${parsed.captureId})`);
+    } finally {
+      elBtnPlotRow.disabled = false;
+      elBtnPlotRow.textContent = prevLbl;
+    }
+  }
+
+  elBtnRemoteCapture.addEventListener('click', () => requestRemoteCapture(null));
+  elBtnPlotRow.addEventListener('click', () => pullAndPlotSheetRow());
+  elBtnCloseSheetPlot.addEventListener('click', () => { elSheetPlotCard.hidden = true; });
+  elBtnSheetAsinh.addEventListener('click', () => {
+    sheetPlotAsinh = !sheetPlotAsinh;
+    elBtnSheetAsinh.textContent = sheetPlotAsinh ? 'Asinh' : 'Linear';
+    if (lastPlottedSheet) {
+      renderParsedSheetPlot(lastPlottedSheet.parsed, lastPlottedSheet.sourceLabel);
+    }
+  });
+
+  elBtnRecopyLast.addEventListener('click', async () => {
+    const latest = sessionCaptures[0];
+    if (!latest) return;
+    await writeClipboardLocal(latest.tsv, latest.html);
+    playChime(true);
+    showToast(true, `Re-copied ${latest.id} (${latest.timestamp})`);
+  });
+
+  elBtnCopyHeader.addEventListener('click', async () => {
+    const hdr = FMT.formatHeaderTsv(lastLivePacket, currentFormatOpts());
     await writeClipboardLocal(hdr);
     playChime(true);
-    showToast(true, 'Header row copied! Paste into Row 1 of your spreadsheet.');
+    showToast(true, 'Header row copied — paste into Row 1.');
   });
 
-  elChkRequireLocked.addEventListener('change', () => {
-    state.requireLocked = elChkRequireLocked.checked;
-    saveSettings();
-    pushConfigToPhone();
-  });
-  elChkChime.addEventListener('change', () => {
-    state.chime = elChkChime.checked;
-    saveSettings();
+  elBtnCopyAll.addEventListener('click', async () => {
+    if (!sessionCaptures.length) return;
+    const chronological = [...sessionCaptures].reverse();
+    const tsvAll = [chronological[0].headersTsv, ...chronological.map((c) => c.tsv)].join('\n');
+    await writeClipboardLocal(tsvAll);
+    playChime(true);
+    showToast(true, `Copied header + ${chronological.length} rows!`);
   });
 
+  elBtnClearHistory.addEventListener('click', () => {
+    sessionCaptures = [];
+    updateCopiedCard(null);
+  });
+
+  // Span Advisor
   elBtnApplySpan.addEventListener('click', async () => {
     if (!pendingSpanSuggestion) return;
     const { check, entry } = pendingSpanSuggestion;
@@ -635,22 +799,20 @@
     saveSettings();
     updateColCount();
 
-    const reOpts = {
-      pxTestSide: state.pxTestSide,
-      pxOtherSide: state.pxOtherSide,
-      vectorSource: state.vectorSource,
-      captureId: entry.id,
-      timestamp: entry.timestamp
-    };
+    const reOpts = currentFormatOpts({ captureId: entry.id, timestamp: entry.timestamp });
     const fresh = FMT.formatRowTsv(entry.packet, entry.vectors, reOpts);
     entry.tsv = fresh.tsv;
+    entry.html = fresh.html;
+    entry.colCount = fresh.cols.length;
+    entry.sparkline = fresh.sparkline || '';
     entry.headersTsv = FMT.formatHeaderTsv(entry.packet, reOpts);
-    await writeClipboardLocal(entry.tsv);
+    await writeClipboardLocal(entry.tsv, entry.html);
+    updateCopiedCard(entry);
     spanCheckDone = true;
     pendingSpanSuggestion = null;
     elSpanAlert.classList.remove('show');
     playChime(true);
-    showToast(true, `Updated span (${state.pxTestSide} / ${state.pxOtherSide} px) & re-copied ${entry.id}!`);
+    showToast(true, `Updated span (${state.pxTestSide}/${state.pxOtherSide} px) & re-copied ${entry.id}`);
   });
   elBtnIgnoreSpan.addEventListener('click', () => {
     spanCheckDone = true;
@@ -658,25 +820,23 @@
     elSpanAlert.classList.remove('show');
   });
 
-  elInPhoneUrl.addEventListener('change', () => {
-    state.phoneBaseUrl = elInPhoneUrl.value.trim() || state.phoneBaseUrl;
+  // Category 1: Capture & Hotkey
+  elChkRequireLocked.addEventListener('change', () => {
+    state.requireLocked = elChkRequireLocked.checked;
     saveSettings();
-    renderQr();
+    pushConfigToPhone();
   });
-  elInSignalServer.addEventListener('change', () => {
-    state.signalServer = elInSignalServer.value.trim() || P2P.DEFAULT_SIGNAL_SERVER;
+  elChkChime.addEventListener('change', () => {
+    state.chime = elChkChime.checked;
     saveSettings();
-    startNewPairingSession();
   });
-
-  // Hotkey picker
   elHotkeyPreset.addEventListener('change', () => {
     const preset = HK.PRESETS.find((p) => p.id === elHotkeyPreset.value);
     if (preset) {
       state.hotkey = preset;
       updateHotkeyUI();
       saveSettings();
-      showToast(true, `PC remote hotkey set to ${preset.label}`);
+      showToast(true, `Quick-key set to ${preset.label}`);
     } else if (elHotkeyPreset.value === 'custom') {
       startRecord();
     }
@@ -689,7 +849,7 @@
   elBtnRecordHotkey.addEventListener('click', () => {
     if (recordingHotkey) {
       recordingHotkey = false;
-      elBtnRecordHotkey.textContent = 'Record Key';
+      elBtnRecordHotkey.textContent = 'Record';
       elBtnRecordHotkey.classList.remove('btn-warn');
       updateHotkeyUI();
     } else startRecord();
@@ -700,7 +860,7 @@
       ev.stopPropagation();
       if (ev.code === 'Escape') {
         recordingHotkey = false;
-        elBtnRecordHotkey.textContent = 'Record Key';
+        elBtnRecordHotkey.textContent = 'Record';
         elBtnRecordHotkey.classList.remove('btn-warn');
         updateHotkeyUI();
         return;
@@ -709,11 +869,11 @@
       if (!hk) return;
       state.hotkey = hk;
       recordingHotkey = false;
-      elBtnRecordHotkey.textContent = 'Record Key';
+      elBtnRecordHotkey.textContent = 'Record';
       elBtnRecordHotkey.classList.remove('btn-warn');
       updateHotkeyUI();
       saveSettings();
-      showToast(true, `Custom hotkey saved: ${hk.label}`);
+      showToast(true, `Quick-key saved: ${hk.label}`);
       return;
     }
     const tag = (document.activeElement && document.activeElement.tagName) || '';
@@ -724,56 +884,75 @@
     }
   });
 
-  // Pixel span inputs
-  const onSpanChange = () => {
+  // Category 2: Spreadsheet & Clipboard Output
+  const onOutputChange = () => {
+    state.vectorSource = elSelVectorSource.value || 'smooth';
     const t = parseInt(elInPxTestSide.value, 10);
     const o = parseInt(elInPxOtherSide.value, 10);
     if (Number.isFinite(t) && t >= 0) state.pxTestSide = t;
     if (Number.isFinite(o) && o >= 0) state.pxOtherSide = o;
-    state.vectorSource = elSelVectorSource.value;
     saveSettings();
     updateColCount();
   };
-  elInPxTestSide.addEventListener('change', onSpanChange);
-  elInPxOtherSide.addEventListener('change', onSpanChange);
-  elSelVectorSource.addEventListener('change', onSpanChange);
+  for (const el of [elSelVectorSource, elInPxTestSide, elInPxOtherSide]) {
+    el.addEventListener('change', onOutputChange);
+  }
   elBtnRearmSpan.addEventListener('click', () => {
     spanCheckDone = false;
     showToast(true, 'Span check re-armed for next capture.');
   });
 
-  // Remote LFA config sync
+  // Categories 3 & 4: LFA Detection, Guide, Rolling Filter & Lock (Synced Live to Phone)
   const onLfaChange = () => {
-    state.lfaConfig.rolling_frames = parseInt(elSelRollingN.value, 10) || 9;
-    state.lfaConfig.rolling_outlier_confidence = parseFloat(elSelEsd.value) || 0;
-    state.lfaConfig.local_bg_mode = elSelLocalBg.value;
-    state.lfaConfig.guide_orientation = elSelGuide.value;
-    state.lfaConfig.registration_mode = elSelGuide.value === 'auto' ? 'auto_strip' : 'guide_assisted';
-    state.lfaConfig.conjugate_color = elSelConjugate.value;
+    const c = state.lfaConfig;
+    c.guide_orientation = elSelGuide.value;
+    c.registration_mode = elSelGuide.value === 'auto' ? 'auto_strip' : 'guide_assisted';
+    c.conjugate_color = elSelConjugate.value;
+
     const off = parseFloat(elInTestOffset.value);
-    if (Number.isFinite(off)) state.lfaConfig.test_offset_mm = off;
+    if (Number.isFinite(off)) {
+      c.test_offset_mm = (c.guide_orientation !== 'auto') ? -Math.abs(off) : off;
+      elInTestOffset.value = String(c.test_offset_mm);
+    }
+    const minD = parseFloat(elInTestMinDist.value);
+    if (Number.isFinite(minD) && minD >= 0) c.test_min_dist_mm = minD;
+    const modeT = parseFloat(elInBetaModeT.value);
+    if (Number.isFinite(modeT) && modeT >= 0.05 && modeT <= 0.95) c.test_beta_mode_t = modeT;
     const sig = parseFloat(elInTestSigma.value);
-    if (Number.isFinite(sig) && sig > 0) state.lfaConfig.test_search_sigma_mm = sig;
+    if (Number.isFinite(sig) && sig > 0) c.test_search_sigma_mm = sig;
+    const mPen = parseFloat(elInMagentaPenalty.value);
+    if (Number.isFinite(mPen) && mPen >= 0) c.magenta_ratio_penalty = mPen;
     const mad = parseFloat(elInMadMult.value);
-    if (Number.isFinite(mad) && mad > 0) state.lfaConfig.min_peak_mad_mult = mad;
+    if (Number.isFinite(mad) && mad > 0) c.min_peak_mad_mult = mad;
+
+    c.rolling_frames = parseInt(elSelRollingN.value, 10) || 9;
+    c.rolling_outlier_confidence = parseFloat(elSelEsd.value) || 0;
+    c.local_bg_mode = elSelLocalBg.value;
+    const devPct = parseFloat(elInLockDevPct.value);
+    if (Number.isFinite(devPct) && devPct > 0) c.lock_max_ctrl_rel_dev = devPct / 100.0;
+    c.lock_require_zero_outliers = elChkLockZeroOutliers.checked;
+
     saveSettings();
     pushConfigToPhone();
   };
-  for (const el of [elSelRollingN, elSelEsd, elSelLocalBg, elSelGuide, elSelConjugate, elInTestOffset, elInTestSigma, elInMadMult]) {
+  for (const el of [
+    elSelGuide, elSelConjugate, elInTestOffset, elInTestMinDist, elInBetaModeT,
+    elInTestSigma, elInMagentaPenalty, elInMadMult,
+    elSelRollingN, elSelEsd, elSelLocalBg, elInLockDevPct, elChkLockZeroOutliers
+  ]) {
     el.addEventListener('change', onLfaChange);
   }
 
-  elBtnCopyAll.addEventListener('click', async () => {
-    if (!sessionCaptures.length) return;
-    const chronological = [...sessionCaptures].reverse();
-    const tsvAll = [chronological[0].headersTsv, ...chronological.map((c) => c.tsv)].join('\n');
-    await writeClipboardLocal(tsvAll);
-    playChime(true);
-    showToast(true, `Copied header + ${chronological.length} rows to PC clipboard!`);
+  // Category 5: Connection & Session
+  elInPhoneUrl.addEventListener('change', () => {
+    state.phoneBaseUrl = elInPhoneUrl.value.trim() || state.phoneBaseUrl;
+    saveSettings();
+    renderQr();
   });
-  elBtnClearHistory.addEventListener('click', () => {
-    sessionCaptures = [];
-    renderHistory(null);
+  elInSignalServer.addEventListener('change', () => {
+    state.signalServer = elInSignalServer.value.trim() || P2P.DEFAULT_SIGNAL_SERVER;
+    saveSettings();
+    startNewPairingSession(false);
   });
 
   if (isExt && chrome.runtime && chrome.runtime.onMessage) {
@@ -789,8 +968,6 @@
     await loadSettings();
     syncInputsFromState();
     saveSettings();
-    elLivePlot.setOptions({ panels: 1, yMax: 150, asinh: false, asinhCofactor: 5 });
-    elCapturePlot.setOptions({ panels: 1, yMax: 150, asinh: false, asinhCofactor: 5 });
-    await startNewPairingSession();
+    await startNewPairingSession(false);
   })();
 })();

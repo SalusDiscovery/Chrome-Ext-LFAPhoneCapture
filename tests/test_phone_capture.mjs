@@ -178,6 +178,22 @@ const HK = require('../shared/js/hotkey-util.js');
   assert.ok(parseFloat(row.cols[headers.indexOf('px_0')]) > 80, 'PC px_0 must land directly on Control peak');
   assert.ok(parseFloat(row.cols[headers.indexOf('T_Peak')]) > 50, 'PC T_Peak must preserve strong test signal');
 
+  // Round-trip test: parseSpreadsheetRow reconstructs full plot packet + vectors from exported sheet CSV/TSV!
+  const parsedWithHdr = FMT.parseSpreadsheetRow(headers, row.cols);
+  assert.equal(parsedWithHdr.ok, true, 'parseSpreadsheetRow must succeed on exported row');
+  assert.ok(parsedWithHdr.pxCount > 100, `Expected >100 parsed pixels, got ${parsedWithHdr.pxCount}`);
+  assert.ok(Math.abs(parsedWithHdr.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
+  assert.ok(Math.abs(parsedWithHdr.packet.data.lines[0].signal - received.packet.data.lines[0].signal) < 0.2);
+
+  // Also verify headerless clipboard TSV round-trip + CSV parser
+  const parsedClip = FMT.parseClipboardTableText(headers.join('\t') + '\n' + row.tsv);
+  assert.ok(parsedClip && parsedClip.headerCols && parsedClip.rowCols);
+  const parsedFromCsv = FMT.parseCsvText(`"T_Peak","C_Peak","px_-1","px_0","px_+1","px_+2"\n"12.5","88.0","1.0","88.0","2.0","0.5"`);
+  assert.equal(parsedFromCsv.length, 2);
+  const parsedSmall = FMT.parseSpreadsheetRow(parsedFromCsv[0], parsedFromCsv[1]);
+  assert.equal(parsedSmall.ok, true);
+  assert.equal(parsedSmall.pxCount, 4);
+
   assert.equal(HK.matchesHotkey({ code: 'Space', key: ' ', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, HK.DEFAULT_HOTKEY), true);
   console.log(`[PASS] Chrome-Ext-LFAPhoneCapture full suite passed! (QR v${QR.encodeMatrix('https://example.com/?r=fia-1234567890abcdef#k=1234567890123456789012').version}, AES-GCM E2E OK, Phone WASM -> P2P -> PC TSV: C=${received.packet.data.control.signal.toFixed(1)}, T_A=${received.packet.data.lines[0].signal.toFixed(1)}, cols=${row.cols.length})`);
 }

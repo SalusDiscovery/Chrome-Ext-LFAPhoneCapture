@@ -45,6 +45,24 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
 
+  if (msg.type === 'FIA_READ_ACTIVE_SHEET_ROW') {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (!tab || !tab.id) {
+        sendResponse({ ok: false, reason: 'no_active_tab' });
+        return;
+      }
+      chrome.tabs.sendMessage(tab.id, { type: 'FIA_FETCH_SELECTED_ROW' }, (resp) => {
+        if (chrome.runtime.lastError || !resp) {
+          sendResponse({ ok: false, reason: 'no_content_script' });
+          return;
+        }
+        sendResponse(resp);
+      });
+    });
+    return true; // Async sendResponse
+  }
+
   if (msg.type === 'FIA_TOAST_TO_TAB' || msg.type === 'FIA_CLIPBOARD_AND_TOAST_TO_TAB') {
     const sendTo = (tabId) => {
       if (!tabId) return;

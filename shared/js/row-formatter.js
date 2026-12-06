@@ -15,6 +15,78 @@
     ratioDecimals: 3
   };
 
+  const SPARK_BLOCKS = ['\u2581', '\u2582', '\u2583', '\u2584', '\u2585', '\u2586', '\u2587', '\u2588'];
+
+  /**
+   * Peak-preserving downsample of a numeric slice (ignoring nulls) into `bins` buckets.
+   * Uses bucket max so sharp LFA peaks stay crisp even in a compact 24-48 point cell sparkline.
+   */
+  function downsamplePeakPreserving(values, bins) {
+    if (!Array.isArray(values) || values.length === 0) return [];
+    // Trim leading/trailing nulls so the sparkline spans the real measured strip
+    let lo = 0;
+    let hi = values.length - 1;
+    while (lo <= hi && (values[lo] === null || !Number.isFinite(values[lo]))) lo++;
+    while (hi >= lo && (values[hi] === null || !Number.isFinite(values[hi]))) hi--;
+    const span = hi - lo + 1;
+    if (span <= 0) return [];
+    const n = Math.min(bins, span);
+    const out = new Array(n);
+    for (let b = 0; b < n; b++) {
+      const i0 = lo + Math.floor((b * span) / n);
+      const i1 = Math.max(i0, lo + Math.floor(((b + 1) * span) / n) - 1);
+      let mx = 0;
+      for (let i = i0; i <= i1; i++) {
+        const v = values[i];
+        if (v !== null && Number.isFinite(v) && v > mx) mx = v;
+      }
+      out[b] = mx;
+    }
+    return out;
+  }
+
+  /**
+   * Build a universal UTF-8 Unicode block sparkline (works in Google Sheets, Apple Numbers,
+   * Excel Desktop, Excel Web, and CSV with zero formula errors).
+   */
+  function buildUnicodeSparkline(values, bins) {
+    const pts = downsamplePeakPreserving(values, bins || 28);
+    if (pts.length === 0) return '';
+    let hi = 25; // Floor prevents noise-only strips from blowing up to full height
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i] > hi) hi = pts[i];
+    }
+    let out = '';
+    for (let i = 0; i < pts.length; i++) {
+      const norm = Math.max(0, Math.min(1, pts[i] / hi));
+      const idx = Math.min(SPARK_BLOCKS.length - 1, Math.floor(norm * (SPARK_BLOCKS.length - 1) + 0.5));
+      out += SPARK_BLOCKS[idx];
+    }
+    return out;
+  }
+
+  /**
+   * Build a row-independent Google Sheets inline =SPARKLINE({...}) formula that renders a
+   * real vector line chart directly inside the pasted cell on any row.
+   */
+  function buildSheetsSparklineFormula(values, bins) {
+    const pts = downsamplePeakPreserving(values, bins || 44);
+    if (pts.length < 2) return '';
+    const list = pts.map((v) => Math.max(0, v).toFixed(1)).join(',');
+    return `=SPARKLINE({${list}},{"charttype","line";"linewidth",2;"color","#0284c7";"ymin",0})`;
+  }
+
+  /**
+   * Build a row- and column-independent Google Sheets =SPARKLINE() formula that plots the
+   * actual pasted raw pixel profile cells (px_-N .. px_+M) on the same row via R1C1 INDIRECT!
+   */
+  function buildSheetsRowSparklineFormula(colOffsetStart, colOffsetEnd) {
+    if (!Number.isInteger(colOffsetStart) || !Number.isInteger(colOffsetEnd) || colOffsetEnd <= colOffsetStart) {
+      return '';
+    }
+    return `=SPARKLINE(INDIRECT("RC[${colOffsetStart}]:RC[${colOffsetEnd}]",FALSE),{"charttype","line";"linewidth",2;"color","#0284c7";"ymin",0})`;
+  }
+
   function cleanCell(v) {
     if (v === null || v === undefined) return '';
     if (typeof v === 'number') {
@@ -463,9 +535,252 @@
       cols,
       tsv: cols.join('\t'),
       html: rowsToHtmlTable([cols]),
+      sparkline: buildUnicodeSparkline(slice.values, 28),
       captureId,
       timestamp,
       slice
+    };
+  }
+
+  /**
+   * Parse RFC-4180 CSV text into a 2D array of strings.
+   */
+  function parseCsvText(csvText) {
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    const s = String(csvText || '');
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (i + 1 < s.length && s[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else {
+        if (ch === '"') {
+          inQuotes = true;
+        } else if (ch === ',') {
+          row.push(field);
+          field = '';
+        } else if (ch === '\r') {
+          // handled by \n or end
+        } else if (ch === '\n') {
+          row.push(field);
+          rows.push(row);
+          row = [];
+          field = '';
+        } else {
+          field += ch;
+        }
+      }
+    }
+    if (field.length > 0 || row.length > 0) {
+      row.push(field);
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  /**
+   * Parse TSV or CSV clipboard text into { headerCols, rowCols }.
+   */
+  function parseClipboardTableText(rawText) {
+    const trimmed = String(rawText || '').trim();
+    if (!trimmed) return null;
+    const isTsv = trimmed.includes('\t');
+    const rows = isTsv
+      ? trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0).map((l) => l.split('\t'))
+      : parseCsvText(trimmed).filter((r) => r.some((c) => String(c).trim().length > 0));
+    if (rows.length === 0) return null;
+    const looksLikeHeader = (r) => r.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(c).trim()));
+    if (rows.length >= 2 && looksLikeHeader(rows[0])) {
+      return { headerCols: rows[0], rowCols: rows[rows.length - 1] };
+    }
+    if (looksLikeHeader(rows[0])) {
+      return { headerCols: rows[0], rowCols: null };
+    }
+    return { headerCols: null, rowCols: rows[0] };
+  }
+
+  /**
+   * Reconstruct a standard fia ResultPacket + binary Float32Array vectors directly from a
+   * spreadsheet row (with optional header row) so FiaPlot can plot it interactively!
+   */
+  function parseSpreadsheetRow(headerCols, rowCols, fallbackOpts) {
+    if (!Array.isArray(rowCols) || rowCols.length === 0) {
+      return { ok: false, error: 'Empty row data.' };
+    }
+
+    const headers = (Array.isArray(headerCols) && headerCols.length > 0)
+      ? headerCols.map((h) => String(h || '').trim())
+      : buildHeaderColumns(null, fallbackOpts || {});
+
+    const idxMap = new Map();
+    for (let i = 0; i < headers.length; i++) {
+      if (headers[i]) idxMap.set(headers[i], i);
+    }
+
+    const getStr = (...names) => {
+      for (const n of names) {
+        const idx = idxMap.get(n);
+        if (idx !== undefined && idx < rowCols.length) {
+          const val = String(rowCols[idx] == null ? '' : rowCols[idx]).trim();
+          if (val !== '') return val;
+        }
+      }
+      return '';
+    };
+
+    const getNum = (...names) => {
+      const s = getStr(...names);
+      if (!s) return NaN;
+      const v = parseFloat(s);
+      return Number.isFinite(v) ? v : NaN;
+    };
+
+    // Collect all px_<k> columns sorted by integer pixel offset k
+    const pxEntries = [];
+    for (let i = 0; i < headers.length && i < rowCols.length; i++) {
+      const m = /^px_([+-]?\d+)$/.exec(headers[i]);
+      if (!m) continue;
+      const k = parseInt(m[1], 10);
+      const rawV = String(rowCols[i] == null ? '' : rowCols[i]).trim();
+      if (rawV === '') continue;
+      const val = parseFloat(rawV);
+      if (Number.isFinite(val)) {
+        pxEntries.push({ k, val });
+      }
+    }
+
+    if (pxEntries.length < 4) {
+      return {
+        ok: false,
+        error: 'Selected row does not contain LFA pixel profile columns (px_-N .. px_0 .. px_+M).'
+      };
+    }
+
+    pxEntries.sort((a, b) => a.k - b.k);
+    const ppmRaw = getNum('Scale_px_mm');
+    const ppm = (Number.isFinite(ppmRaw) && ppmRaw > 0.5) ? ppmRaw : 15.0;
+
+    const n = pxEntries.length;
+    const x_mm = new Float32Array(n);
+    const smooth = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      x_mm[i] = pxEntries[i].k / ppm;
+      smooth[i] = pxEntries[i].val;
+    }
+
+    // Reconstruct Control measurement
+    const cSig = getNum('C_Peak');
+    const cAuc = getNum('C_AUC', 'C_AUC_px');
+    const cPeakPx = getNum('C_Peak_px');
+    const cLeftPx = getNum('C_Left_px');
+    const cRightPx = getNum('C_Right_px');
+    const cPeakMm = Number.isFinite(getNum('C_Peak_mm'))
+      ? getNum('C_Peak_mm')
+      : (Number.isFinite(cPeakPx) ? cPeakPx / ppm : 0.0);
+    const cLeftMm = Number.isFinite(cLeftPx) ? cLeftPx / ppm : -0.8;
+    const cRightMm = Number.isFinite(cRightPx) ? cRightPx / ppm : 0.8;
+
+    // Discover test line IDs from headers (e.g. T_A_Peak_px, T_B_Peak_px, or fallback ['T_A'])
+    const lineIdSet = [];
+    for (const h of headers) {
+      const m = /^(T_[A-Za-z0-9]+)_Peak_px$/.exec(h);
+      if (m && !lineIdSet.includes(m[1])) lineIdSet.push(m[1]);
+    }
+    if (lineIdSet.length === 0) lineIdSet.push('T_A');
+
+    const singleLine = (lineIdSet.length === 1);
+    const lines = lineIdSet.map((id) => {
+      const sig = singleLine ? getNum('T_Peak', `${id}_Peak`) : getNum(`${id}_Peak`);
+      const ratio = singleLine ? getNum('TC_Peak', `${id}_TC_Peak`, `${id}_TC_Peak_Ratio`) : getNum(`${id}_TC_Peak`, `${id}_TC_Peak_Ratio`);
+      const auc = singleLine ? getNum('T_AUC', `${id}_AUC`, `${id}_AUC_px`) : getNum(`${id}_AUC`, `${id}_AUC_px`);
+      const aucRatio = singleLine ? getNum('TC_AUC', `${id}_TC_AUC`, `${id}_TC_AUC_Ratio`) : getNum(`${id}_TC_AUC`, `${id}_TC_AUC_Ratio`);
+
+      const pkPx = getNum(`${id}_Peak_px`);
+      const expPx = getNum(`${id}_Expected_px`);
+      const lPx = getNum(`${id}_Left_px`);
+      const rPx = getNum(`${id}_Right_px`);
+      const pkMm = Number.isFinite(pkPx) ? pkPx / ppm : getNum(`${id}_Peak_mm`);
+      const expMm = Number.isFinite(expPx) ? expPx / ppm : getNum(`${id}_Expected_mm`);
+      const lMm = Number.isFinite(lPx) ? lPx / ppm : (Number.isFinite(pkMm) ? pkMm - 0.8 : -5.8);
+      const rMm = Number.isFinite(rPx) ? rPx / ppm : (Number.isFinite(pkMm) ? pkMm + 0.8 : -4.2);
+
+      return {
+        id,
+        signal: Number.isFinite(sig) ? sig : 0,
+        ratio_to_control: Number.isFinite(ratio) ? ratio : (Number.isFinite(sig) && Number.isFinite(cSig) && cSig > 0 ? sig / cSig : 0),
+        auc: Number.isFinite(auc) ? auc : 0,
+        auc_ratio_to_control: Number.isFinite(aucRatio) ? aucRatio : (Number.isFinite(auc) && Number.isFinite(cAuc) && cAuc > 0 ? auc / cAuc : 0),
+        peak_x_mm: Number.isFinite(pkMm) ? pkMm : -5.0,
+        expected_x_mm: Number.isFinite(expMm) ? expMm : -5.0,
+        left_x_mm: lMm,
+        right_x_mm: rMm,
+        edges_valid: Number.isFinite(lPx) && Number.isFinite(rPx),
+        snr: Number.isFinite(getNum(`${id}_SNR`)) ? getNum(`${id}_SNR`) : 0,
+        confidence: Number.isFinite(getNum(`${id}_Conf`)) ? getNum(`${id}_Conf`) : 0
+      };
+    });
+
+    const captureId = getStr('CaptureID') || 'Sheet Row';
+    const timestamp = getStr('Timestamp') || '';
+    const statusStr = (getStr('Status') || 'LOCKED').toLowerCase();
+    const bgMad = getNum('BG_Noise_MAD');
+    const rollingN = getNum('Rolling_N');
+    const culled = getNum('Culled');
+    const vecSource = getStr('Vec_Source') || 'smooth';
+
+    // Determine sensible Y-max so strong peaks never clip off the top of the plot
+    let maxVal = 150;
+    for (let i = 0; i < n; i++) {
+      if (smooth[i] > maxVal) maxVal = smooth[i];
+    }
+    const yMax = Math.max(150, Math.ceil((maxVal * 1.12) / 25) * 25);
+
+    const packet = {
+      schema_version: '1.0',
+      meta: { frame_index: 0, timestamp_ms: 0 },
+      status: { state: statusStr, ok: true, stable: statusStr === 'locked', confidence: 1.0, message: captureId },
+      data: {
+        pose: { valid: true, px_per_mm: ppm, angle_deg: 0 },
+        display: { plot_y_max: yMax, plot_asinh: false, plot_asinh_cofactor: 5.0 },
+        quality: {
+          bg_noise_mad: Number.isFinite(bgMad) ? bgMad : 0,
+          rolling_buffer_count: Number.isFinite(rollingN) ? rollingN : 1,
+          rolling_culled: Number.isFinite(culled) ? culled : 0
+        },
+        control: {
+          id: 'C',
+          signal: Number.isFinite(cSig) ? cSig : 0,
+          auc: Number.isFinite(cAuc) ? cAuc : 0,
+          peak_x_mm: cPeakMm,
+          left_x_mm: cLeftMm,
+          right_x_mm: cRightMm,
+          edges_valid: Number.isFinite(cLeftPx) && Number.isFinite(cRightPx)
+        },
+        lines
+      }
+    };
+
+    const vectors = { x_mm, smooth, sig_rel: smooth };
+    return {
+      ok: true,
+      captureId,
+      timestamp,
+      vecSource,
+      pxCount: n,
+      yMax,
+      packet,
+      vectors
     };
   }
 
@@ -477,9 +792,15 @@
       .replace(/"/g, '&quot;');
   }
 
-  function rowsToHtmlTable(rows2D) {
+  function rowsToHtmlTable(rows2D, htmlOpts) {
+    const sparkIdx = (htmlOpts && Number.isInteger(htmlOpts.sparkColIdx)) ? htmlOpts.sparkColIdx : -1;
     const trs = rows2D.map((cols) =>
-      `<tr>${cols.map((c) => `<td>${escHtml(c)}</td>`).join('')}</tr>`
+      `<tr>${cols.map((c, idx) => {
+        if (idx === sparkIdx && c) {
+          return `<td style="font-family:monospace;color:#0284c7;letter-spacing:-1px;white-space:nowrap;">${escHtml(c)}</td>`;
+        }
+        return `<td>${escHtml(c)}</td>`;
+      }).join('')}</tr>`
     ).join('');
     return `<meta charset="utf-8"><table><tbody>${trs}</tbody></table>`;
   }
@@ -506,6 +827,12 @@
     DEFAULT_OPTIONS,
     makeCaptureId,
     formatTimestamp,
+    buildUnicodeSparkline,
+    buildSheetsSparklineFormula,
+    buildSheetsRowSparklineFormula,
+    parseCsvText,
+    parseClipboardTableText,
+    parseSpreadsheetRow,
     resolveControlGeometry,
     extractRawPixelSlice,
     evaluateSpanSuggestion,
