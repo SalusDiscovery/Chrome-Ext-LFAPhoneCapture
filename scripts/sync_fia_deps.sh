@@ -18,7 +18,7 @@ fi
 GIT_SHA="$(git -C "${UPSTREAM}" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 SYNC_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 WASM_BYTES="$(wc -c < "${UPSTREAM}/wasm/dist/lfa_computer.wasm" | tr -d ' ')"
-WASM_HASH="$(shasum -a 256 "${UPSTREAM}/wasm/dist/lfa_computer.wasm" | awk '{print substr($1,1,10)}')"
+WASM_HASH="$(cat "${UPSTREAM}/wasm/dist/lfa_computer.wasm" "${REPO_ROOT}/shared/js/p2p-link.js" "${REPO_ROOT}/docs/js/phone-app.js" | shasum -a 256 | awk '{print substr($1,1,10)}')"
 
 sync_target() {
   local dest="$1"

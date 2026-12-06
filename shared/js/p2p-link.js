@@ -209,6 +209,7 @@
       this.reassembler = new ChunkReassembler();
       this.sigReassembler = new ChunkReassembler();
       this.seenPeer = false;
+      this.remotePeerId = null;
       this.handshakeInProgress = false;
     }
 
@@ -281,17 +282,16 @@
         this._postSignal({ sig: 'hello' }).catch((e) => {
           this._setMode('disconnected', e.message);
         });
-        if (this.helloAttempts >= 20) {
-          this._stopHelloLoop();
-        }
+        // Slow down gently after 12 fast attempts rather than giving up permanently
+        const delayMs = this.helloAttempts < 12 ? 2500 : 5000;
+        this.helloTimer = setTimeout(sendHello, delayMs);
       };
       sendHello();
-      this.helloTimer = setInterval(sendHello, 2500);
     }
 
     _stopHelloLoop() {
       if (this.helloTimer) {
-        clearInterval(this.helloTimer);
+        clearTimeout(this.helloTimer);
         this.helloTimer = null;
       }
     }
@@ -303,9 +303,13 @@
 
       ws.onopen = () => {
         if (this.role === 'phone') {
-          this._startHelloLoop();
+          if (this.mode !== 'p2p' && this.mode !== 'relay') {
+            this._startHelloLoop();
+          }
         } else {
-          this._setMode('waiting', 'Scan QR code with phone');
+          if (this.mode !== 'p2p' && this.mode !== 'relay') {
+            this._setMode('waiting', 'Scan QR code with phone');
+          }
           // Notify any already-open phone page on this room to re-handshake immediately
           this._postSignal({ sig: 'pc_ready' }).catch(() => {});
         }
@@ -322,6 +326,8 @@
             const fullStr = this.sigReassembler.push(msg.chunk);
             if (fullStr !== null) {
               const inner = JSON.parse(fullStr);
+              inner.from = msg.from;
+              inner.role = msg.role;
               await this._handleSignal(inner);
             }
             return;
@@ -340,7 +346,9 @@
       };
 
       ws.onclose = () => {
-        if (!this.closed && this.mode !== 'p2p') {
+        // Always keep signaling WS alive (even during P2P) so reloading the phone
+        // immediately reaches the PC without requiring a PC side-panel refresh!
+        if (!this.closed) {
           setTimeout(() => this._connectSignalingWs(), 2000);
         }
       };
@@ -362,16 +370,26 @@
       this.seenPeer = true;
 
       if (msg.sig === 'pc_ready' && this.role === 'phone') {
-        if (this.mode !== 'p2p' && this.mode !== 'relay') {
+        const isNewPc = Boolean(msg.from && msg.from !== this.remotePeerId);
+        if (isNewPc || (this.mode !== 'p2p' && this.mode !== 'relay')) {
+          if (isNewPc) {
+            this._teardownPc();
+            this.mode = 'connecting';
+          }
           this._startHelloLoop();
         }
         return;
       }
 
       if (msg.sig === 'hello' && this.role === 'pc') {
-        if (this.mode === 'p2p') return;
-        if (this.handshakeInProgress) return;
+        // If the phone reloaded (new peerId!), ALWAYS tear down any stale green P2P
+        // channel and immediately accept the reloaded phone's fresh handshake!
+        const isNewPhone = Boolean(msg.from && msg.from !== this.remotePeerId);
+        if (!isNewPhone && this.mode === 'p2p' && this.dc && this.dc.readyState === 'open') return;
+        if (!isNewPhone && this.handshakeInProgress) return;
+        this.remotePeerId = msg.from || null;
         this.handshakeInProgress = true;
+        this._teardownPc();
         this._setMode('connecting', 'Phone found — opening P2P Wi-Fi link...');
         this._armRelayFallback();
         try {
@@ -380,12 +398,13 @@
           this._setMode('relay', 'P2P unavailable — using E2E Relay');
           this._postSignal({ sig: 'relay_ready' }).catch(() => {});
         } finally {
-          setTimeout(() => { this.handshakeInProgress = false; }, 2500);
+          setTimeout(() => { this.handshakeInProgress = false; }, 2200);
         }
         return;
       }
 
       if (msg.sig === 'offer' && this.role === 'phone') {
+        this.remotePeerId = msg.from || null;
         this._stopHelloLoop();
         this._setMode('connecting', 'PC found — establishing P2P Wi-Fi...');
         this._armRelayFallback();
@@ -399,16 +418,24 @@
       }
 
       if (msg.sig === 'answer' && this.role === 'pc' && this.pc) {
+        if (this.remotePeerId && msg.from && msg.from !== this.remotePeerId) return;
         try {
           await this.pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
         } catch (_) {}
         return;
       }
 
-      if (msg.sig === 'relay_ready' && this.mode !== 'p2p') {
-        this._stopHelloLoop();
-        clearTimeout(this.fallbackTimer);
-        this._setMode('relay', 'Connected via E2E Encrypted Relay');
+      if (msg.sig === 'relay_ready') {
+        const isNewPeer = Boolean(msg.from && msg.from !== this.remotePeerId);
+        if (this.mode !== 'p2p' || isNewPeer) {
+          if (isNewPeer) {
+            this.remotePeerId = msg.from;
+            this._teardownPc();
+          }
+          this._stopHelloLoop();
+          clearTimeout(this.fallbackTimer);
+          this._setMode('relay', 'Connected via E2E Encrypted Relay');
+        }
         return;
       }
 
@@ -424,6 +451,32 @@
           } catch (_) {}
         }
       }
+    }
+
+    _attachIceWatch(pc) {
+      pc.oniceconnectionstatechange = () => {
+        if (this.pc !== pc || this.closed) return;
+        const st = pc.iceConnectionState;
+        if (st === 'failed' || st === 'closed') {
+          this._teardownPc();
+          if (this.mode === 'p2p') {
+            this._setMode('waiting', 'P2P link closed — ready to reconnect');
+            if (this.role === 'phone') this._startHelloLoop();
+          }
+        } else if (st === 'disconnected') {
+          // Give brief Wi-Fi hiccups 3 s to recover before clearing stale green P2P state
+          setTimeout(() => {
+            if (this.pc === pc && !this.closed &&
+                (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed')) {
+              this._teardownPc();
+              if (this.mode === 'p2p') {
+                this._setMode('waiting', 'Phone disconnected — ready to reconnect');
+                if (this.role === 'phone') this._startHelloLoop();
+              }
+            }
+          }, 3000);
+        }
+      };
     }
 
     _teardownPc() {
@@ -472,6 +525,7 @@
       }
       const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
       this.pc = pc;
+      this._attachIceWatch(pc);
       const dc = pc.createDataChannel('fia-lfa', { ordered: true });
       this._wireDataChannel(dc);
 
@@ -491,6 +545,7 @@
       }
       const pc = new RTCPeerConnection({ iceServers: STUN_SERVERS });
       this.pc = pc;
+      this._attachIceWatch(pc);
       pc.ondatachannel = (ev) => this._wireDataChannel(ev.channel);
 
       await pc.setRemoteDescription(new RTCSessionDescription(remoteSdp));
