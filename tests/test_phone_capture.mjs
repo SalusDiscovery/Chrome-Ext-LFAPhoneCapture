@@ -238,6 +238,21 @@ const HK = require('../shared/js/hotkey-util.js');
   assert.equal(parsedSmall.ok, true);
   assert.equal(parsedSmall.pxCount, 4);
 
+  // Verify 1D interactive re-analyzer (LFAReanalyze1D) runs cleanly & computes adaptive window!
+  const RE1D = require('../shared/js/lfa-reanalyze-1d.js');
+  const reanalyzed = RE1D.reanalyzeParsedRow(parsedWithHdr, {
+    als_lambda_factor: 8.0,
+    als_p: 3.162e-6,
+    local_als_lambda_mult: 2.0,
+    peak_smooth_mult: 0.25,
+    adaptive_peak_window: true,
+    adaptive_auc_gain_thresh: 0.055
+  });
+  assert.equal(reanalyzed.ok, true);
+  assert.ok(reanalyzed.peakWindowPx >= 15 && reanalyzed.peakWindowPx <= 115, `Adaptive window px out of range: ${reanalyzed.peakWindowPx}`);
+  assert.ok(reanalyzed.packet.data.control.signal > 80);
+  assert.ok(reanalyzed.packet.data.lines[0].signal > 50);
+
   assert.equal(HK.matchesHotkey({ code: 'Space', key: ' ', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, HK.DEFAULT_HOTKEY), true);
   console.log(`[PASS] Chrome-Ext-LFAPhoneCapture full suite passed! (QR v${QR.encodeMatrix('https://example.com/?r=fia-1234567890abcdef#k=1234567890123456789012').version}, AES-GCM E2E OK, Phone WASM -> P2P -> PC TSV: C=${received.packet.data.control.signal.toFixed(1)}, T_A=${received.packet.data.lines[0].signal.toFixed(1)}, cols=${row.cols.length})`);
 }

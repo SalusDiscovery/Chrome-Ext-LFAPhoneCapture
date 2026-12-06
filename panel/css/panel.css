@@ -463,3 +463,54 @@ select, input[type="number"], input[type="text"], input[type="url"] {
   accent-color: var(--ok);
   cursor: pointer;
 }
+
+/* Interactive Sheet Row Re-Analysis Drawer */
+.reanalyze-box {
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.reanalyze-box > summary {
+  cursor: pointer;
+  padding: 6px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #7dd3fc;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  user-select: none;
+}
+.reanalyze-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 8px;
+  padding: 8px 9px;
+  border-top: 1px solid var(--border);
+}
+.re-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+.re-field input[type="number"] {
+  width: 62px;
+  text-align: right;
+  font-family: ui-monospace, Menlo, monospace;
+  padding: 3px 5px;
+}
+.re-field.re-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--ok);
+}
+.reanalyze-actions {
+  display: flex;
+  gap: 6px;
+  padding: 0 9px 8px;
+}
+.reanalyze-actions .btn { flex: 1; }

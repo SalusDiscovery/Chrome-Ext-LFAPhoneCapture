@@ -573,11 +573,19 @@
           ctx.lineWidth = 2;
           ctx.stroke();
 
-          // Sleek HUD readout box
+          // Compute exact pixel offset from Control matching spreadsheet px_<k> columns 1:1
+          const vecPpm = (nPts > 1 && Math.abs(xArr[nPts - 1] - xArr[0]) > 1e-6)
+            ? (nPts - 1) / Math.abs(xArr[nPts - 1] - xArr[0])
+            : ((pose && Number.isFinite(pose.px_per_mm) && pose.px_per_mm > 0.5) ? pose.px_per_mm : 24.0);
+          const pxOff = Math.round(xq * vecPpm);
+          const pxSignStr = pxOff > 0 ? `+${pxOff}` : `${pxOff}`;
+          const sameSigSm = (sigArr === smArr);
+
+          // Sleek HUD readout box (pixel position first to match sheet px_* columns, followed by ~mm)
           const linesTxt = [
-            `Smooth: ${fmt(vSm, 1)}  |  SigRel: ${fmt(vSig, 1)}`,
-            Number.isFinite(vRaw) ? `Raw: ${fmt(vRaw, 1)}  |  ALS BG: ${fmt(vBg, 1)}` : '',
-            `ΔC: ${fmt(xq, 2)} (est. mm)`
+            `px_${pxSignStr} (~${fmt(xq, 2)} mm)`,
+            sameSigSm ? `Signal: ${fmt(vSm, 1)}` : `Smooth: ${fmt(vSm, 1)}  |  SigRel: ${fmt(vSig, 1)}`,
+            Number.isFinite(vRaw) ? `Raw: ${fmt(vRaw, 1)}  |  ALS BG: ${fmt(vBg, 1)}` : ''
           ].filter(Boolean);
           ctx.font = '10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
           let boxW = 0;

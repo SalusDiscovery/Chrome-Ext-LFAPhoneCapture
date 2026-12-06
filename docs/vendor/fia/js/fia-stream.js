@@ -22,6 +22,7 @@
         rotation: 0,
         flipH: false,
         flipV: false,
+        digitalZoom: 1.0,
         overlayContainerEl: null,
         onResult: null,
         onError: null
@@ -122,6 +123,11 @@
       this.options.flipV = Boolean(flipV);
     }
 
+    setDigitalZoom(factor) {
+      const z = Number(factor);
+      this.options.digitalZoom = (Number.isFinite(z) && z > 1.0) ? Math.min(4.0, z) : 1.0;
+    }
+
     reset() {
       if (!this.worker || !this.ready) return Promise.resolve();
       return new Promise((resolve, reject) => {
@@ -134,8 +140,14 @@
     _drawOrientedToCanvas(sourceEl, srcW, srcH) {
       const rot = ((this.options.rotation % 360) + 360) % 360;
       const sideways = (rot === 90 || rot === 270);
-      const cw = sideways ? srcH : srcW;
-      const ch = sideways ? srcW : srcH;
+      const dz = Math.max(1.0, Number(this.options.digitalZoom) || 1.0);
+      const cropW = dz > 1.01 ? Math.max(64, Math.round(srcW / dz)) : srcW;
+      const cropH = dz > 1.01 ? Math.max(64, Math.round(srcH / dz)) : srcH;
+      const sx = Math.round((srcW - cropW) * 0.5);
+      const sy = Math.round((srcH - cropH) * 0.5);
+
+      const cw = sideways ? cropH : cropW;
+      const ch = sideways ? cropW : cropH;
 
       if (this.sampleCanvas.width !== cw || this.sampleCanvas.height !== ch) {
         this.sampleCanvas.width = cw;
@@ -147,7 +159,7 @@
       ctx.translate(cw / 2, ch / 2);
       ctx.rotate((rot * Math.PI) / 180);
       ctx.scale(this.options.flipH ? -1 : 1, this.options.flipV ? -1 : 1);
-      ctx.drawImage(sourceEl, -srcW / 2, -srcH / 2, srcW, srcH);
+      ctx.drawImage(sourceEl, sx, sy, cropW, cropH, -cropW / 2, -cropH / 2, cropW, cropH);
       ctx.restore();
 
       return { width: cw, height: ch };

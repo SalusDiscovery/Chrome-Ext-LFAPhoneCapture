@@ -18,6 +18,7 @@
 
   const HK = window.FIAHotkeyUtil;
   const FMT = window.LFARowFormatter;
+  const RE1D = window.LFAReanalyze1D;
   const P2P = window.FIAP2P;
   const QR = window.FIAQrSvg;
   const isExt = Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
@@ -48,6 +49,17 @@
   const elBtnSheetAsinh = $('btnSheetAsinh');
   const elBtnCloseSheetPlot = $('btnCloseSheetPlot');
   const elSheetRowPlot = $('sheetRowPlot');
+  const elReanalyzeWinBadge = $('reanalyzeWinBadge');
+  const elReAlsLambda = $('reAlsLambda');
+  const elReAlsLogP = $('reAlsLogP');
+  const elReLocalLambda = $('reLocalLambda');
+  const elRePeakSmooth = $('rePeakSmooth');
+  const elReAdaptiveWin = $('reAdaptiveWin');
+  const elReGainPct = $('reGainPct');
+  const elRePeakWinMult = $('rePeakWinMult');
+  const elReSubChord = $('reSubChord');
+  const elBtnApplyReanalyzeToPhone = $('btnApplyReanalyzeToPhone');
+  const elBtnResetReanalyze = $('btnResetReanalyze');
 
   // Last Copied notification card
   const elCopiedCard = $('copiedCard');
@@ -103,6 +115,14 @@
   const elSelRollingN = $('selRollingN');
   const elSelEsd = $('selEsd');
   const elSelLocalBg = $('selLocalBg');
+  const elInAlsLambda = $('inAlsLambda');
+  const elInAlsLogP = $('inAlsLogP');
+  const elInLocalLambda = $('inLocalLambda');
+  const elInPeakSmooth = $('inPeakSmooth');
+  const elChkAdaptiveWin = $('chkAdaptiveWin');
+  const elInAdaptiveGainPct = $('inAdaptiveGainPct');
+  const elInPeakWinMult = $('inPeakWinMult');
+  const elChkSubChord = $('chkSubChord');
   const elInLockDevPct = $('inLockDevPct');
   const elChkLockZeroOutliers = $('chkLockZeroOutliers');
 
@@ -124,6 +144,7 @@
   let pendingRemoteTabId = null;
   let sheetPlotAsinh = false;
   let lastPlottedSheet = null;
+  let originalPlottedSheet = null;
 
   const state = {
     phoneBaseUrl: DEFAULT_PHONE_URL,
@@ -142,6 +163,14 @@
       channel: 'G',
       conjugate_color: 'magenta',
       local_bg_mode: 'warrick',
+      als_lambda_factor: 8.0,
+      als_p: 3.16227766e-6,
+      local_als_lambda_mult: 2.0,
+      peak_smooth_mult: 0.25,
+      adaptive_peak_window: true,
+      adaptive_auc_gain_thresh: 0.055,
+      peak_win_mult: 3.2,
+      warrick_subtract_chord: false,
       rolling_frames: 9,
       rolling_outlier_confidence: 0.99,
       test_offset_mm: -5.0,
@@ -337,8 +366,18 @@
     elSelRollingN.value = String(c.rolling_frames);
     elSelEsd.value = String(c.rolling_outlier_confidence);
     elSelLocalBg.value = c.local_bg_mode;
+    elInAlsLambda.value = String(c.als_lambda_factor ?? 8.0);
+    elInAlsLogP.value = String(Math.round(Math.log10(Math.max(1e-10, c.als_p || 3.162e-6)) * 10) / 10);
+    elInLocalLambda.value = String(c.local_als_lambda_mult ?? 2.0);
+    elInPeakSmooth.value = String(c.peak_smooth_mult ?? 0.25);
+    elChkAdaptiveWin.checked = c.adaptive_peak_window !== false;
+    elInAdaptiveGainPct.value = String(Math.round((c.adaptive_auc_gain_thresh ?? 0.055) * 1000) / 10);
+    elInPeakWinMult.value = String(c.peak_win_mult ?? 3.2);
+    elChkSubChord.checked = Boolean(c.warrick_subtract_chord);
     elInLockDevPct.value = String(Math.round((c.lock_max_ctrl_rel_dev ?? 0.03) * 1000) / 10);
     elChkLockZeroOutliers.checked = c.lock_require_zero_outliers !== false;
+
+    syncReanalyzeInputsFromConfig();
 
     elInPhoneUrl.value = state.phoneBaseUrl;
     elInSignalServer.value = state.signalServer;
@@ -687,12 +726,47 @@
   });
 
   // --- Pull & Plot Selected Row from Google Sheets (or Clipboard fallback) ---
-  function renderParsedSheetPlot(parsed, sourceLabel) {
+  function syncReanalyzeInputsFromConfig() {
+    const c = state.lfaConfig;
+    elReAlsLambda.value = String(c.als_lambda_factor ?? 8.0);
+    elReAlsLogP.value = String(Math.round(Math.log10(Math.max(1e-10, c.als_p || 3.162e-6)) * 10) / 10);
+    elReLocalLambda.value = String(c.local_als_lambda_mult ?? 2.0);
+    elRePeakSmooth.value = String(c.peak_smooth_mult ?? 0.25);
+    elReAdaptiveWin.checked = c.adaptive_peak_window !== false;
+    elReGainPct.value = String(Math.round((c.adaptive_auc_gain_thresh ?? 0.055) * 1000) / 10);
+    elRePeakWinMult.value = String(c.peak_win_mult ?? 3.2);
+    elReSubChord.checked = Boolean(c.warrick_subtract_chord);
+  }
+
+  function readReanalyzeParams() {
+    const logP = parseFloat(elReAlsLogP.value);
+    const gainPct = parseFloat(elReGainPct.value);
+    return {
+      als_lambda_factor: Math.max(0.5, parseFloat(elReAlsLambda.value) || 8.0),
+      als_p: Number.isFinite(logP) ? Math.pow(10, logP) : 3.162e-6,
+      local_als_lambda_mult: Math.max(0.25, parseFloat(elReLocalLambda.value) || 2.0),
+      peak_smooth_mult: Math.max(0, parseFloat(elRePeakSmooth.value) || 0),
+      adaptive_peak_window: elReAdaptiveWin.checked,
+      adaptive_auc_gain_thresh: (Number.isFinite(gainPct) && gainPct > 0) ? gainPct / 100.0 : 0.055,
+      peak_win_mult: Math.max(0.8, parseFloat(elRePeakWinMult.value) || 3.2),
+      warrick_subtract_chord: elReSubChord.checked,
+      local_bg_mode: state.lfaConfig.local_bg_mode,
+      test_offset_mm: state.lfaConfig.test_offset_mm,
+      test_min_dist_mm: state.lfaConfig.test_min_dist_mm,
+      test_beta_mode_t: state.lfaConfig.test_beta_mode_t,
+      test_search_sigma_mm: state.lfaConfig.test_search_sigma_mm
+    };
+  }
+
+  function renderParsedSheetPlot(parsed, sourceLabel, isReanalyzed) {
     lastPlottedSheet = { parsed, sourceLabel };
-    elSheetPlotTitle.textContent = `${sourceLabel} · ${parsed.captureId}`;
+    elSheetPlotTitle.textContent = `${sourceLabel} · ${parsed.captureId}${isReanalyzed ? ' (Re-analyzed)' : ''}`;
     const t = parsed.packet?.data?.lines?.[0];
     const c = parsed.packet?.data?.control;
-    const stats = `T=${fmtKpi(t?.signal, 1)}  C=${fmtKpi(c?.signal, 1)}  T/C=${fmtKpi(t?.ratio_to_control, 3)}  (${parsed.pxCount} px${parsed.timestamp ? ' · ' + parsed.timestamp : ''})`;
+    const winPx = parsed.peakWindowPx || parsed.packet?.data?.quality?.peak_window_px || 0;
+    const winTxt = winPx > 0 ? ` · W=${winPx}px` : '';
+    elReanalyzeWinBadge.textContent = winPx > 0 ? `W=${winPx} px (~${(parsed.peakWindowMm || (winPx / 24)).toFixed(2)} mm)` : '';
+    const stats = `T=${fmtKpi(t?.signal, 1)}  C=${fmtKpi(c?.signal, 1)}  T/C=${fmtKpi(t?.ratio_to_control, 3)}  AUC=${fmtKpi(t?.auc, 0)}/${fmtKpi(c?.auc, 0)}${winTxt}`;
     elSheetPlotMeta.textContent = stats;
     elSheetPlotCard.hidden = false;
 
@@ -702,6 +776,13 @@
       asinhCofactor: 5.0
     });
     elSheetRowPlot.setResult(parsed.packet, null, null, parsed.vectors);
+  }
+
+  function runLiveSheetReanalyze() {
+    if (!originalPlottedSheet || !RE1D) return;
+    const params = readReanalyzeParams();
+    const updated = RE1D.reanalyzeParsedRow(originalPlottedSheet.parsed, params);
+    renderParsedSheetPlot(updated, originalPlottedSheet.sourceLabel, true);
   }
 
   async function pullAndPlotSheetRow() {
@@ -785,7 +866,9 @@
         return;
       }
 
-      renderParsedSheetPlot(parsed, sourceLabel);
+      originalPlottedSheet = { parsed, sourceLabel };
+      syncReanalyzeInputsFromConfig();
+      renderParsedSheetPlot(parsed, sourceLabel, false);
       playChime(true);
       showToast(true, `Plotted ${sourceLabel} (${parsed.captureId})`);
     } finally {
@@ -801,8 +884,34 @@
     sheetPlotAsinh = !sheetPlotAsinh;
     elBtnSheetAsinh.textContent = sheetPlotAsinh ? 'Asinh' : 'Linear';
     if (lastPlottedSheet) {
-      renderParsedSheetPlot(lastPlottedSheet.parsed, lastPlottedSheet.sourceLabel);
+      renderParsedSheetPlot(lastPlottedSheet.parsed, lastPlottedSheet.sourceLabel, lastPlottedSheet.parsed !== originalPlottedSheet?.parsed);
     }
+  });
+  for (const el of [elReAlsLambda, elReAlsLogP, elReLocalLambda, elRePeakSmooth, elReAdaptiveWin, elReGainPct, elRePeakWinMult, elReSubChord]) {
+    el.addEventListener('change', runLiveSheetReanalyze);
+  }
+  elBtnResetReanalyze.addEventListener('click', () => {
+    if (!originalPlottedSheet) return;
+    syncReanalyzeInputsFromConfig();
+    renderParsedSheetPlot(originalPlottedSheet.parsed, originalPlottedSheet.sourceLabel, false);
+  });
+  elBtnApplyReanalyzeToPhone.addEventListener('click', () => {
+    const p = readReanalyzeParams();
+    Object.assign(state.lfaConfig, {
+      als_lambda_factor: p.als_lambda_factor,
+      als_p: p.als_p,
+      local_als_lambda_mult: p.local_als_lambda_mult,
+      peak_smooth_mult: p.peak_smooth_mult,
+      adaptive_peak_window: p.adaptive_peak_window,
+      adaptive_auc_gain_thresh: p.adaptive_auc_gain_thresh,
+      peak_win_mult: p.peak_win_mult,
+      warrick_subtract_chord: p.warrick_subtract_chord
+    });
+    syncInputsFromState();
+    saveSettings();
+    pushConfigToPhone();
+    playChime(true);
+    showToast(true, 'Applied tuned analysis parameters to Phone!');
   });
 
   elBtnRecopyLast.addEventListener('click', async () => {
@@ -982,6 +1091,21 @@
     c.rolling_frames = parseInt(elSelRollingN.value, 10) || 9;
     c.rolling_outlier_confidence = parseFloat(elSelEsd.value) || 0;
     c.local_bg_mode = elSelLocalBg.value;
+    const alsL = parseFloat(elInAlsLambda.value);
+    if (Number.isFinite(alsL) && alsL >= 0.5) c.als_lambda_factor = alsL;
+    const alsLogP = parseFloat(elInAlsLogP.value);
+    if (Number.isFinite(alsLogP)) c.als_p = Math.pow(10, alsLogP);
+    const locL = parseFloat(elInLocalLambda.value);
+    if (Number.isFinite(locL) && locL >= 0.25) c.local_als_lambda_mult = locL;
+    const pkSm = parseFloat(elInPeakSmooth.value);
+    if (Number.isFinite(pkSm) && pkSm >= 0) c.peak_smooth_mult = pkSm;
+    c.adaptive_peak_window = elChkAdaptiveWin.checked;
+    const gPct = parseFloat(elInAdaptiveGainPct.value);
+    if (Number.isFinite(gPct) && gPct > 0) c.adaptive_auc_gain_thresh = gPct / 100.0;
+    const pkWin = parseFloat(elInPeakWinMult.value);
+    if (Number.isFinite(pkWin) && pkWin >= 0.8) c.peak_win_mult = pkWin;
+    c.warrick_subtract_chord = elChkSubChord.checked;
+
     const devPct = parseFloat(elInLockDevPct.value);
     if (Number.isFinite(devPct) && devPct > 0) c.lock_max_ctrl_rel_dev = devPct / 100.0;
     c.lock_require_zero_outliers = elChkLockZeroOutliers.checked;
@@ -992,7 +1116,9 @@
   for (const el of [
     elSelGuide, elSelConjugate, elInTestOffset, elInTestMinDist, elInBetaModeT,
     elInTestSigma, elInMagentaPenalty, elInMadMult,
-    elSelRollingN, elSelEsd, elSelLocalBg, elInLockDevPct, elChkLockZeroOutliers
+    elSelLocalBg, elInAlsLambda, elInAlsLogP, elInLocalLambda, elInPeakSmooth,
+    elChkAdaptiveWin, elInAdaptiveGainPct, elInPeakWinMult, elChkSubChord,
+    elSelRollingN, elSelEsd, elInLockDevPct, elChkLockZeroOutliers
   ]) {
     el.addEventListener('change', onLfaChange);
   }

@@ -67,6 +67,23 @@
         </div>
       </div>
       <fia-lfa-capture id="sheetRowPlot" title="Spreadsheet Row Profile" height="210" y-max="150" asinh-cofactor="5"></fia-lfa-capture>
+      <details id="reanalyzeBox" class="reanalyze-box">
+        <summary>Tune Background, Peak &amp; Shoulder Parameters <span id="reanalyzeWinBadge" class="muted-xs"></span></summary>
+        <div class="reanalyze-grid">
+          <label class="re-field"><span>ALS λ Factor</span><input id="reAlsLambda" type="number" min="0.5" max="80" step="0.5" value="8.0" /></label>
+          <label class="re-field"><span>ALS log10(p)</span><input id="reAlsLogP" type="number" min="-8" max="-1" step="0.5" value="-5.5" /></label>
+          <label class="re-field"><span>Local ALS ×</span><input id="reLocalLambda" type="number" min="0.25" max="20" step="0.25" value="2.0" /></label>
+          <label class="re-field"><span>Smooth (×sw)</span><input id="rePeakSmooth" type="number" min="0" max="1.5" step="0.05" value="0.25" /></label>
+          <label class="re-field re-check"><span>Adaptive Window</span><input id="reAdaptiveWin" type="checkbox" checked /></label>
+          <label class="re-field"><span>Knee Gain (%)</span><input id="reGainPct" type="number" min="0.5" max="25" step="0.5" value="5.5" /></label>
+          <label class="re-field"><span>Fixed Win (×sw)</span><input id="rePeakWinMult" type="number" min="1.0" max="6.5" step="0.2" value="3.2" /></label>
+          <label class="re-field re-check"><span>Subtract Chord</span><input id="reSubChord" type="checkbox" /></label>
+        </div>
+        <div class="reanalyze-actions">
+          <button id="btnApplyReanalyzeToPhone" type="button" class="btn btn-sm btn-plot">Apply to Phone</button>
+          <button id="btnResetReanalyze" type="button" class="btn btn-sm">Reset to Sheet</button>
+        </div>
+      </details>
     </section>
 
     <!-- 4. Newly Copied Data Notification Card -->
@@ -230,7 +247,51 @@
         </div>
       </div>
 
-      <!-- Category 4: Rolling Filter & Lock Criteria -->
+      <!-- Category 4: Background, Peak & Shoulder Analysis (Synced Live) -->
+      <div class="settings-cat">
+        <div class="cat-title">Background, Peak &amp; Shoulder Analysis</div>
+        <div class="setting-row">
+          <span class="setting-lbl">Quantification mode</span>
+          <select id="selLocalBg">
+            <option value="warrick" selected>Warrick (2-Step ALS)</option>
+            <option value="als">ALS (2-Step Local)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Global ALS λ factor</span>
+          <input id="inAlsLambda" class="num-input" type="number" min="0.5" max="80" step="0.5" value="8.0" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Global ALS log10(p)</span>
+          <input id="inAlsLogP" class="num-input" type="number" min="-8" max="-1" step="0.5" value="-5.5" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Local ALS stiffness (×)</span>
+          <input id="inLocalLambda" class="num-input" type="number" min="0.25" max="20" step="0.25" value="2.0" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Peak smoothing (×sw)</span>
+          <input id="inPeakSmooth" class="num-input" type="number" min="0" max="1.5" step="0.05" value="0.25" />
+        </div>
+        <label class="setting-row">
+          <span class="setting-lbl">Adaptive window width (Control knee)</span>
+          <input id="chkAdaptiveWin" type="checkbox" checked />
+        </label>
+        <div class="setting-row">
+          <span class="setting-lbl">Adaptive AUC gain knee (%)</span>
+          <input id="inAdaptiveGainPct" class="num-input" type="number" min="0.5" max="25" step="0.5" value="5.5" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Fixed shoulder window (×sw)</span>
+          <input id="inPeakWinMult" class="num-input" type="number" min="1.0" max="6.5" step="0.2" value="3.2" />
+        </div>
+        <label class="setting-row">
+          <span class="setting-lbl">Subtract endpoint chord</span>
+          <input id="chkSubChord" type="checkbox" />
+        </label>
+      </div>
+
+      <!-- Category 5: Rolling Filter & Lock Stability -->
       <div class="settings-cat">
         <div class="cat-title">Rolling Filter &amp; Lock Stability</div>
         <div class="setting-row">
@@ -252,13 +313,6 @@
             <option value="0">Off</option>
             <option value="0.95">0.95 (N=5)</option>
             <option value="0.99" selected>0.99 (N≥7)</option>
-          </select>
-        </div>
-        <div class="setting-row">
-          <span class="setting-lbl">Quantification mode</span>
-          <select id="selLocalBg">
-            <option value="warrick" selected>Warrick (2-Step ALS)</option>
-            <option value="als">ALS (2-Step Local)</option>
           </select>
         </div>
         <div class="setting-row">
@@ -301,6 +355,7 @@
   <script src="../shared/js/p2p-link.js"></script>
   <script src="../shared/js/hotkey-util.js"></script>
   <script src="../shared/js/row-formatter.js"></script>
+  <script src="../shared/js/lfa-reanalyze-1d.js"></script>
   <script src="./js/panel-app.js"></script>
 </body>
 </html>

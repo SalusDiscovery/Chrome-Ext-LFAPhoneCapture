@@ -15,10 +15,13 @@
   const elVideoCornerMsg = $('videoCornerMsg');
   const elCamSelect = $('camSelect');
   const elBtnGuideToggle = $('btnGuideToggle');
+  const elBtnZoom = $('btnZoom');
   const elBtnTorch = $('btnTorch');
   const elBtnToggleCam = $('btnToggleCam');
   const elBtnHeroStart = $('btnHeroStart');
   const elVideo = $('videoEl');
+  const elZoomCanvas = $('zoomCanvas');
+  const zoomCtx = elZoomCanvas ? elZoomCanvas.getContext('2d') : null;
   const elOverlayLayer = $('overlayLayer');
   const elStageCta = $('stageCta');
   const elLivePlot = $('livePlot');
@@ -30,10 +33,14 @@
     { value: 'auto',      label: '✦ Auto' }
   ];
 
+  const ZOOM_CYCLE = [2.0, 3.0, 1.0];
+
   let link = null;
   let camera = null;
   let stream = null;
   let camRunning = false;
+  let targetZoom = 2.0; // Default 2x zoom removes background clutter & eases guide alignment
+  let activeDigitalZoom = 1.0;
   let torchWanted = true; // Auto-enable rear camera light for consistent LFA illumination
   let lastPacket = null;
   let lastVectors = null;
@@ -202,6 +209,19 @@
     liveStatusKind = stateStr === 'locked' ? 'ok' : stateStr === 'tracking' ? 'track' : stateStr === 'degraded' ? 'warn' : '';
     renderCornerMsg();
 
+    // If digital center-crop zoom fallback is active, mirror exact cropped frame onto zoomCanvas
+    // so display pixels align 1:1 with the SVG guide & strip box overlays.
+    if (activeDigitalZoom > 1.01 && elZoomCanvas && zoomCtx && stream && stream.sampleCanvas && stream.sampleCanvas.width > 0) {
+      if (elZoomCanvas.width !== stream.sampleCanvas.width || elZoomCanvas.height !== stream.sampleCanvas.height) {
+        elZoomCanvas.width = stream.sampleCanvas.width;
+        elZoomCanvas.height = stream.sampleCanvas.height;
+      }
+      zoomCtx.drawImage(stream.sampleCanvas, 0, 0);
+      elZoomCanvas.hidden = false;
+    } else if (elZoomCanvas) {
+      elZoomCanvas.hidden = true;
+    }
+
     let liveCrop = null;
     if (packet?.data?.pose?.valid && stream && stream.sampleCanvas && stream.sampleCanvas.width > 0) {
       liveCrop = window.FiaPlot.extractAlignedStripCrop(stream.sampleCanvas, packet);
@@ -330,6 +350,36 @@
     } catch (_) {}
   }
 
+  function updateZoomUI() {
+    if (elBtnZoom) elBtnZoom.textContent = `${targetZoom}×`;
+  }
+
+  async function applyZoom(factor, announce) {
+    targetZoom = Number(factor) || 2.0;
+    updateZoomUI();
+    activeDigitalZoom = 1.0;
+    if (camera && camRunning) {
+      let hwApplied = 1.0;
+      const hwRes = await camera.setZoom(targetZoom);
+      if (hwRes && hwRes.ok && hwRes.applied > 1.01) {
+        hwApplied = hwRes.applied;
+      }
+      // If hardware zoom isn't available (or maxed out below targetZoom), apply exact center-crop digital zoom
+      const rem = targetZoom / Math.max(1.0, hwApplied);
+      activeDigitalZoom = rem > 1.05 ? Math.min(4.0, rem) : 1.0;
+    }
+    if (stream && typeof stream.setDigitalZoom === 'function') {
+      stream.setDigitalZoom(activeDigitalZoom);
+    }
+    if (elZoomCanvas && activeDigitalZoom <= 1.01) {
+      elZoomCanvas.hidden = true;
+    }
+    if (announce) {
+      const modeLbl = activeDigitalZoom > 1.01 ? 'digital' : 'optical';
+      showCornerAlert('track', `Zoom: ${targetZoom}× (${modeLbl})`, 1400);
+    }
+  }
+
   function updateTorchUI() {
     const supported = Boolean(camera && camRunning && camera.getTorchSupported());
     elBtnTorch.disabled = !supported;
@@ -348,6 +398,9 @@
       camRunning = true;
       elBtnToggleCam.textContent = 'Stop';
       elBtnToggleCam.classList.remove('btn-primary');
+
+      // Auto-apply default 2x zoom (native hardware zoom if supported, else lossless center-crop digital zoom)
+      await applyZoom(targetZoom, false);
 
       // Auto-turn on camera light (torch) for even, shadow-free LFA illumination when supported!
       if (torchWanted && camera.getTorchSupported()) {
@@ -371,6 +424,9 @@
     camRunning = false;
     elBtnToggleCam.textContent = 'Start';
     elBtnToggleCam.classList.add('btn-primary');
+    if (elZoomCanvas) elZoomCanvas.hidden = true;
+    activeDigitalZoom = 1.0;
+    if (stream && typeof stream.setDigitalZoom === 'function') stream.setDigitalZoom(1.0);
     updateTorchUI();
     elStageCta.style.display = 'flex';
   }
@@ -447,6 +503,13 @@
     const next = GUIDE_CYCLE[(idx + 1) % GUIDE_CYCLE.length];
     applyGuideOrientation(next.value, true);
   });
+  if (elBtnZoom) {
+    elBtnZoom.addEventListener('click', () => {
+      const idx = ZOOM_CYCLE.indexOf(targetZoom);
+      const next = ZOOM_CYCLE[(idx + 1) % ZOOM_CYCLE.length];
+      applyZoom(next, true);
+    });
+  }
   elBtnTorch.addEventListener('click', async () => {
     if (!camera || !camRunning) return;
     torchWanted = !camera.torchOn;
@@ -462,6 +525,7 @@
   // Boot
   (async function boot() {
     updateGuideButtonUI();
+    updateZoomUI();
     await initWasm();
     await connectFromUrl();
     updateCaptureButtonState();

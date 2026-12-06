@@ -22,6 +22,9 @@
         <button id="btnGuideToggle" type="button" class="btn btn-guide" title="Switch guide: Landscape / Portrait / Auto">
           ⇄ Land
         </button>
+        <button id="btnZoom" type="button" class="btn btn-zoom" title="Cycle camera zoom (2× / 3× / 1×)">
+          2×
+        </button>
         <button id="btnTorch" type="button" class="btn btn-torch" title="Toggle rear camera light (torch)" disabled>
           Light
         </button>
@@ -30,6 +33,7 @@
 
       <div class="stage">
         <video id="videoEl" playsinline muted></video>
+        <canvas id="zoomCanvas" class="zoom-canvas" hidden></canvas>
         <div id="overlayLayer" class="overlay-layer"></div>
         <!-- Single non-jittering message overlay in the top-left corner of the video feed -->
         <div id="videoCornerMsg" class="video-corner-msg">Ready — start camera</div>
@@ -59,14 +63,14 @@
   </div>
 
   <!-- Vendored C-Library-FastImageAnalysis SDK (auto-versioned by sync_fia_deps.sh) -->
-  <script src="./vendor/fia/build-id.js?v=06350e762b"></script>
-  <script src="./vendor/fia/js/fia-camera-source.js?v=06350e762b"></script>
-  <script src="./vendor/fia/js/fia-overlay.js?v=06350e762b"></script>
-  <script src="./vendor/fia/js/fia-plot.js?v=06350e762b"></script>
-  <script src="./vendor/fia/js/fia-stream.js?v=06350e762b"></script>
+  <script src="./vendor/fia/build-id.js?v=ba382cb8fa"></script>
+  <script src="./vendor/fia/js/fia-camera-source.js?v=ba382cb8fa"></script>
+  <script src="./vendor/fia/js/fia-overlay.js?v=ba382cb8fa"></script>
+  <script src="./vendor/fia/js/fia-plot.js?v=ba382cb8fa"></script>
+  <script src="./vendor/fia/js/fia-stream.js?v=ba382cb8fa"></script>
 
   <!-- P2P WebRTC Link + Mobile Controller -->
-  <script src="./js/p2p-link.js?v=06350e762b"></script>
-  <script src="./js/phone-app.js?v=06350e762b"></script>
+  <script src="./js/p2p-link.js?v=ba382cb8fa"></script>
+  <script src="./js/phone-app.js?v=ba382cb8fa"></script>
 </body>
 </html>
