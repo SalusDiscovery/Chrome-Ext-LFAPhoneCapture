@@ -74,6 +74,8 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
     return { inserted: false, reason: 'not_google_sheets' };
   }
 
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
   const readNameBox = () => {
     const els = [
       document.getElementById('t-name-box'),
@@ -89,16 +91,33 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
     return '';
   };
 
-  // Do not interrupt if the user is actively typing in a visible cell editor or formula bar
+  const readFormulaText = () => {
+    const el =
+      document.querySelector('#t-formula-bar-input .cell-input') ||
+      document.getElementById('t-formula-bar-input');
+    return el ? String(el.textContent || '') : '';
+  };
+
+  const findVisibleCellInput = () => {
+    const inputs = document.querySelectorAll('.cell-input');
+    for (const el of inputs) {
+      if (el.closest && el.closest('#t-formula-bar-input')) continue;
+      const st = window.getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || st.opacity === '0') continue;
+      const r = el.getBoundingClientRect();
+      if (r.left > -100 && r.top > -100 && r.width > 10 && r.height > 10) {
+        return el;
+      }
+    }
+    return null;
+  };
+
+  // Do not interrupt if the user is actively typing in the formula bar or a non-empty cell editor
   const activeEl = document.activeElement;
   if (activeEl) {
     const id = (activeEl.id || '').toLowerCase();
-    if (id.includes('formula')) return { inserted: false, reason: 'editing_formula' };
-    if (activeEl.classList && activeEl.classList.contains('cell-input')) {
-      const r = activeEl.getBoundingClientRect();
-      if (r.left > -100 && r.top > -100 && (activeEl.textContent || '').length > 0) {
-        return { inserted: false, reason: 'editing_cell' };
-      }
+    if (id.includes('formula') || (activeEl.closest && activeEl.closest('#t-formula-bar-input'))) {
+      return { inserted: false, reason: 'editing_formula' };
     }
   }
 
@@ -108,22 +127,75 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
   const target =
     (doc && doc.querySelector('[contenteditable="true"]')) ||
     (doc && doc.body) ||
-    document.querySelector('.cell-input') ||
     document.activeElement;
 
   if (!target) {
     return { inserted: false, reason: 'no_target' };
   }
 
+  const DT = win.DataTransfer || window.DataTransfer;
+  const CE = win.ClipboardEvent || window.ClipboardEvent;
+  const KE = win.KeyboardEvent || window.KeyboardEvent;
+
+  const fireKey = (el, key, code, keyCode, mods) => {
+    const m = mods || {};
+    const elWin = (el && el.ownerDocument && el.ownerDocument.defaultView) ? el.ownerDocument.defaultView : win;
+    const K = elWin.KeyboardEvent || KE;
+    for (const evType of ['keydown', 'keyup']) {
+      const kev = new K(evType, {
+        key,
+        code,
+        keyCode,
+        which: keyCode,
+        ctrlKey: Boolean(m.ctrlKey),
+        metaKey: Boolean(m.metaKey),
+        shiftKey: Boolean(m.shiftKey),
+        bubbles: true,
+        cancelable: true,
+        view: elWin
+      });
+      try { Object.defineProperty(kev, 'keyCode', { value: keyCode }); } catch (_) {}
+      try { Object.defineProperty(kev, 'which', { value: keyCode }); } catch (_) {}
+      el.dispatchEvent(kev);
+    }
+  };
+
+  // If a cell editor is open onscreen: abort if user typed text; exit via Escape if empty so
+  // pasting multi-column TSV never collapses into a single cell!
+  const openEditor = findVisibleCellInput();
+  if (openEditor) {
+    if ((openEditor.textContent || '').trim().length > 0) {
+      return { inserted: false, reason: 'editing_cell' };
+    }
+    fireKey(openEditor, 'Escape', 'Escape', 27);
+    await sleep(60);
+  }
+
   const startCell = readNameBox();
+  const cols = String(tsv || '').split('\t');
+  const isMultiCol = cols.length > 1;
+  const firstCol = cols[0] || '';
+  const idCol = cols[6] || cols[1] || '';
 
-  try {
+  const looksCollapsedIntoOneCell = (txt) => {
+    if (!isMultiCol || !txt) return false;
+    if (txt.includes('\t')) return true;
+    if (txt.length >= 40 && firstCol && txt.startsWith(firstCol) && idCol && txt.includes(idCol)) return true;
+    return false;
+  };
+
+  const focusPasteTarget = async () => {
+    try { if (iframe && iframe.focus) iframe.focus({ preventScroll: true }); } catch (_) {}
     try { target.focus({ preventScroll: true }); } catch (_) {}
+    // Clear any stale text left inside the hidden docs-texteventtarget-iframe sink
+    if (iframe && target && target.ownerDocument === doc && target.textContent) {
+      try { target.textContent = ''; } catch (_) {}
+    }
+    await sleep(40);
+  };
 
-    const DT = win.DataTransfer || window.DataTransfer;
-    const CE = win.ClipboardEvent || window.ClipboardEvent;
-    const KE = win.KeyboardEvent || window.KeyboardEvent;
-
+  const dispatchPasteAndPoll = async () => {
+    await focusPasteTarget();
     const dt = new DT();
     if (html) dt.setData('text/html', html);
     dt.setData('text/plain', tsv);
@@ -140,38 +212,79 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
     target.dispatchEvent(pasteEv);
     const pasteHandled = Boolean(pasteEv.defaultPrevented);
 
-    await new Promise((r) => setTimeout(r, 180));
-    const afterPasteCell = readNameBox();
-    const rangeExpanded = Boolean(afterPasteCell && afterPasteCell.includes(':'));
-    const cellChanged = Boolean(afterPasteCell && startCell && afterPasteCell !== startCell);
-    const inserted = pasteHandled || rangeExpanded || cellChanged;
+    let afterCell = readNameBox();
+    for (let i = 0; i < 12; i++) {
+      await sleep(35);
+      afterCell = readNameBox();
+      if (isMultiCol && afterCell && afterCell.includes(':')) break;
+      if (!isMultiCol && afterCell && startCell && afterCell !== startCell) break;
+    }
+    return { pasteHandled, afterCell };
+  };
+
+  try {
+    let { pasteHandled, afterCell: afterPasteCell } = await dispatchPasteAndPoll();
+    let rangeExpanded = Boolean(afterPasteCell && afterPasteCell.includes(':'));
+    let cellChanged = Boolean(afterPasteCell && startCell && afterPasteCell !== startCell);
+
+    // Self-heal guard: if a multi-column TSV collapsed into ONE cell instead of expanding A#:HT#,
+    // cancel/undo that single-cell blob, restore Grid Navigation Mode, and retry cleanly once!
+    if (isMultiCol && !rangeExpanded) {
+      const edAfter = findVisibleCellInput();
+      const edTxt = edAfter ? String(edAfter.textContent || '') : '';
+      const fTxt = readFormulaText();
+      if (looksCollapsedIntoOneCell(edTxt) || looksCollapsedIntoOneCell(fTxt)) {
+        if (edAfter) {
+          fireKey(edAfter, 'Escape', 'Escape', 27);
+          await sleep(70);
+        }
+        if (looksCollapsedIntoOneCell(readFormulaText())) {
+          await focusPasteTarget();
+          const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+          fireKey(target, 'z', 'KeyZ', 90, isMac ? { metaKey: true } : { ctrlKey: true });
+          await sleep(140);
+        }
+        const retry = await dispatchPasteAndPoll();
+        pasteHandled = retry.pasteHandled;
+        afterPasteCell = retry.afterCell;
+        rangeExpanded = Boolean(afterPasteCell && afterPasteCell.includes(':'));
+        cellChanged = Boolean(afterPasteCell && startCell && afterPasteCell !== startCell);
+
+        // If retry STILL collapsed into one cell, undo it cleanly and refuse to advance!
+        if (!rangeExpanded) {
+          const ed2 = findVisibleCellInput();
+          if (ed2 && looksCollapsedIntoOneCell(String(ed2.textContent || ''))) {
+            fireKey(ed2, 'Escape', 'Escape', 27);
+            await sleep(50);
+          }
+          if (looksCollapsedIntoOneCell(readFormulaText())) {
+            await focusPasteTarget();
+            const isMac = /mac/i.test(navigator.platform || navigator.userAgent || '');
+            fireKey(target, 'z', 'KeyZ', 90, isMac ? { metaKey: true } : { ctrlKey: true });
+          }
+          return { inserted: false, reason: 'single_cell_prevented', startCell, afterPasteCell };
+        }
+      }
+    }
+
+    // For multi-column rows, require actual horizontal range expansion (or single-col confirmation)
+    const inserted = isMultiCol
+      ? rangeExpanded
+      : (pasteHandled || cellChanged);
 
     let nextCell = afterPasteCell || startCell;
     if (inserted && autoAdvance) {
-      const fireArrowDown = (el) => {
-        for (const evType of ['keydown', 'keyup']) {
-          const kev = new KE(evType, {
-            key: 'ArrowDown',
-            code: 'ArrowDown',
-            keyCode: 40,
-            which: 40,
-            bubbles: true,
-            cancelable: true,
-            view: win
-          });
-          try { Object.defineProperty(kev, 'keyCode', { value: 40 }); } catch (_) {}
-          try { Object.defineProperty(kev, 'which', { value: 40 }); } catch (_) {}
-          el.dispatchEvent(kev);
-        }
-      };
+      fireKey(target, 'ArrowDown', 'ArrowDown', 40);
+      for (let i = 0; i < 6; i++) {
+        await sleep(35);
+        nextCell = readNameBox() || nextCell;
+        if (nextCell && nextCell !== afterPasteCell && !nextCell.includes(':')) break;
+      }
 
-      fireArrowDown(target);
-      await new Promise((r) => setTimeout(r, 110));
-      nextCell = readNameBox() || nextCell;
-
-      if (nextCell === afterPasteCell && document.activeElement && document.activeElement !== target) {
-        fireArrowDown(document.activeElement);
-        await new Promise((r) => setTimeout(r, 100));
+      if (nextCell === afterPasteCell || (nextCell && nextCell.includes(':'))) {
+        await focusPasteTarget();
+        fireKey(target, 'ArrowDown', 'ArrowDown', 40);
+        await sleep(100);
         nextCell = readNameBox() || nextCell;
       }
     }
@@ -347,12 +460,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ? `✓ Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} (also copied)`
         : (msg.text || '');
 
+      // When auto-insert succeeded, show toast ONLY so content-hotkey never steals focus
+      // out of Google Sheets' docs-texteventtarget-iframe with a clipboard fallback!
+      const shouldWriteInTab = (msg.type === 'FIA_CLIPBOARD_AND_TOAST_TO_TAB') && !insertRes.inserted;
       const payload = {
-        type: msg.type === 'FIA_CLIPBOARD_AND_TOAST_TO_TAB' ? 'FIA_WRITE_CLIPBOARD_AND_TOAST' : 'FIA_SHOW_TOAST',
+        type: shouldWriteInTab ? 'FIA_WRITE_CLIPBOARD_AND_TOAST' : 'FIA_SHOW_TOAST',
         ok: Boolean(msg.ok),
         text: toastText,
-        tsv: msg.tsv || '',
-        html: msg.html || ''
+        tsv: shouldWriteInTab ? (msg.tsv || '') : '',
+        html: shouldWriteInTab ? (msg.html || '') : ''
       };
       chrome.tabs.sendMessage(tabId, payload, { frameId: 0 }, () => {
         void chrome.runtime.lastError;

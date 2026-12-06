@@ -149,7 +149,11 @@ html, body {
 .stage .zoom-canvas {
   position: absolute;
   inset: 0;
-  background: #000;
+  pointer-events: none;
+}
+
+.stage .zoom-canvas[hidden] {
+  display: none !important;
 }
 .stage .overlay-layer { position: absolute; inset: 0; pointer-events: none; }
 

@@ -72,6 +72,12 @@
     compute_auc: true
   };
 
+  function setZoomCanvasVisible(show) {
+    if (!elZoomCanvas) return;
+    elZoomCanvas.hidden = !show;
+    elZoomCanvas.style.display = show ? 'block' : 'none';
+  }
+
   function renderCornerMsg() {
     const useOverride = Date.now() < overrideMsgUntil && overrideMsgText;
     const text = useOverride ? overrideMsgText : liveStatusText;
@@ -217,9 +223,9 @@
         elZoomCanvas.height = stream.sampleCanvas.height;
       }
       zoomCtx.drawImage(stream.sampleCanvas, 0, 0);
-      elZoomCanvas.hidden = false;
-    } else if (elZoomCanvas) {
-      elZoomCanvas.hidden = true;
+      setZoomCanvasVisible(true);
+    } else {
+      setZoomCanvasVisible(false);
     }
 
     let liveCrop = null;
@@ -371,8 +377,8 @@
     if (stream && typeof stream.setDigitalZoom === 'function') {
       stream.setDigitalZoom(activeDigitalZoom);
     }
-    if (elZoomCanvas && activeDigitalZoom <= 1.01) {
-      elZoomCanvas.hidden = true;
+    if (activeDigitalZoom <= 1.01) {
+      setZoomCanvasVisible(false);
     }
     if (announce) {
       const modeLbl = activeDigitalZoom > 1.01 ? 'digital' : 'optical';
@@ -424,7 +430,7 @@
     camRunning = false;
     elBtnToggleCam.textContent = 'Start';
     elBtnToggleCam.classList.add('btn-primary');
-    if (elZoomCanvas) elZoomCanvas.hidden = true;
+    setZoomCanvasVisible(false);
     activeDigitalZoom = 1.0;
     if (stream && typeof stream.setDigitalZoom === 'function') stream.setDigitalZoom(1.0);
     updateTorchUI();
@@ -524,6 +530,7 @@
 
   // Boot
   (async function boot() {
+    setZoomCanvasVisible(false);
     updateGuideButtonUI();
     updateZoomUI();
     await initWasm();

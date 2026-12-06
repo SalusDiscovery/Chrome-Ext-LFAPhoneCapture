@@ -140,6 +140,11 @@
         return true;
       }
     } catch (_) {}
+    // NEVER steal focus with a temporary <textarea> inside Google Sheets — doing so blurs
+    // docs-texteventtarget-iframe and breaks subsequent auto-inserts (Side Panel already wrote clipboard!).
+    if (location.hostname === 'docs.google.com') {
+      return false;
+    }
     try {
       const ta = document.createElement('textarea');
       ta.value = text;
