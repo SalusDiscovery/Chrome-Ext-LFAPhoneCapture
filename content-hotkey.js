@@ -195,17 +195,28 @@
     const base = `${location.origin}${pathMatch[1]}/gviz/tq?tqx=out:csv&headers=0&gid=${encodeURIComponent(gid)}`;
 
     try {
+      // IMPORTANT: Fetch header row (1:1) and selected row (R:R) as SEPARATE single-row ranges!
+      // Google's gviz/tq infers column types across multi-row ranges (e.g. 1:5) and silently wipes
+      // string headers in Row 1 to "" when Rows 2-5 contain numbers in those columns.
       const [hdrRes, rowRes] = await Promise.all([
-        fetch(`${base}&range=1:5`, { credentials: 'include', cache: 'no-store' }),
+        fetch(`${base}&range=1:1`, { credentials: 'include', cache: 'no-store' }),
         fetch(`${base}&range=${rowNum}:${rowNum}`, { credentials: 'include', cache: 'no-store' })
       ]);
       if (!hdrRes.ok || !rowRes.ok) {
         return { ok: false, reason: 'fetch_failed', error: `Google Sheets read returned HTTP ${rowRes.status}` };
       }
-      const [headerCsv, rowCsv] = await Promise.all([hdrRes.text(), rowRes.text()]);
+      let [headerCsv, rowCsv] = await Promise.all([hdrRes.text(), rowRes.text()]);
       // Guard against HTML login redirect pages
       if (/^\s*<!doctype html/i.test(rowCsv) || /^\s*<html/i.test(rowCsv)) {
-        return { ok: false, reason: 'auth_html', error: 'Could not read sheet directly — press Cmd+C on the row and click Plot.' };
+        return { ok: false, reason: 'auth_html', error: 'Could not read sheet directly — click the row number, press Cmd+C, and click Plot.' };
+      }
+      // If Row 1 wasn't the LFA header row (e.g. title banner on Row 1, headers on Row 2), probe Row 2 as a single-row fetch
+      if (!/px_0/i.test(headerCsv) && rowNum > 2) {
+        const hdr2Res = await fetch(`${base}&range=2:2`, { credentials: 'include', cache: 'no-store' });
+        if (hdr2Res.ok) {
+          const hdr2Csv = await hdr2Res.text();
+          if (/px_0/i.test(hdr2Csv)) headerCsv = hdr2Csv;
+        }
       }
       return {
         ok: true,

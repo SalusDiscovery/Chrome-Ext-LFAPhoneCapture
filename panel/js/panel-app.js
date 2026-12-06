@@ -682,6 +682,7 @@
       let headerCols = null;
       let rowCols = null;
       let sourceLabel = 'Sheet Row';
+      let sheetReason = null;
       let sheetError = null;
 
       // Tier 1: Pull currently selected row directly from active Google Sheets tab (zero copy needed!)
@@ -708,34 +709,44 @@
             showToast(false, `Row ${resp.rowNum} is the header row — click a data row and press Plot Sheet Row.`);
             return;
           }
-        } else if (resp && resp.error && resp.reason !== 'not_google_sheets' && resp.reason !== 'no_content_script') {
-          sheetError = resp.error;
+        } else if (resp) {
+          sheetReason = resp.reason || null;
+          if (resp.error && resp.reason !== 'not_google_sheets' && resp.reason !== 'no_content_script') {
+            sheetError = resp.error;
+          }
         }
       }
 
-      // Tier 2: Universal clipboard fallback (works for Apple Numbers, Excel, or copied Sheets row)
+      // Tier 2: Universal clipboard fallback (works for Apple Numbers, Excel, or copied full row)
       if (!rowCols && navigator.clipboard && navigator.clipboard.readText) {
         try {
           const clip = await navigator.clipboard.readText();
           const parsedClip = FMT.parseClipboardTableText(clip);
-          if (parsedClip && parsedClip.rowCols) {
+          if (parsedClip && parsedClip.rowCols && parsedClip.rowCols.length >= 10) {
             headerCols = parsedClip.headerCols;
             rowCols = parsedClip.rowCols;
             sourceLabel = 'Clipboard Row';
+          } else if (parsedClip && parsedClip.rowCols && parsedClip.rowCols.length > 0 && parsedClip.rowCols.length < 10) {
+            sheetError = sheetReason === 'no_content_script'
+              ? 'Refresh your Google Sheets tab once for 1-click plotting (or click the row number before Cmd+C — only 1 cell was copied).'
+              : `Clipboard only has ${parsedClip.rowCols.length} cell(s). Click the row number before Cmd+C, or refresh Google Sheets for 1-click plotting.`;
           }
         } catch (_) {}
       }
 
       if (!rowCols) {
         playChime(false);
-        showToast(false, sheetError || 'Click a data row in Google Sheets (or press Cmd+C on any row in Numbers/Excel) and click Plot Sheet Row.');
+        const fallbackHint = sheetReason === 'no_content_script'
+          ? 'Refresh your Google Sheets tab once for 1-click plotting (or click the row number + Cmd+C).'
+          : 'Click any cell in a data row in Google Sheets (or select a full row + Cmd+C in Numbers/Excel) and click Plot Sheet Row.';
+        showToast(false, sheetError || fallbackHint);
         return;
       }
 
       const parsed = FMT.parseSpreadsheetRow(headerCols, rowCols, currentFormatOpts());
       if (!parsed.ok) {
         playChime(false);
-        showToast(false, parsed.error || 'Selected row has no LFA profile data.');
+        showToast(false, `${sourceLabel} (${rowCols.length} cols): ${parsed.error || 'no LFA profile data.'}`);
         return;
       }
 

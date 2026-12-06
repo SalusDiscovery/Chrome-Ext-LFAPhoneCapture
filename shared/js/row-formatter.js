@@ -619,8 +619,13 @@
       return { ok: false, error: 'Empty row data.' };
     }
 
-    const headers = (Array.isArray(headerCols) && headerCols.length > 0)
+    // Use provided headers if they actually contain LFA pixel columns; otherwise fall back to current layout
+    const providedHeaders = (Array.isArray(headerCols) && headerCols.length > 0)
       ? headerCols.map((h) => String(h || '').trim())
+      : null;
+    const hasPxHeaders = Boolean(providedHeaders && providedHeaders.some((h) => /^px_[+-]?\d+$/.test(h)));
+    const headers = hasPxHeaders
+      ? providedHeaders
       : buildHeaderColumns(null, fallbackOpts || {});
 
     const idxMap = new Map();
