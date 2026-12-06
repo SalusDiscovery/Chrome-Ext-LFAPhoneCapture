@@ -56,7 +56,10 @@
     local_bg_mode: 'warrick',
     rolling_frames: 9,
     rolling_outlier_confidence: 0.99,
-    test_offset_mm: -5.5,
+    test_offset_mm: -5.0,
+    test_min_dist_mm: 3.5,
+    test_beta_mode_t: 0.2,
+    test_use_beta: true,
     test_search_sigma_mm: 1.0,
     min_peak_mad_mult: 3.5,
     compute_auc: true

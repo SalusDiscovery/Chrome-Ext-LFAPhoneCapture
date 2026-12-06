@@ -116,18 +116,17 @@ const HK = require('../shared/js/hotkey-util.js');
   const mod = await createFiaLfaModule();
   const handle = mod._fia_lfa_create();
 
-  // Render strip with Control dead-center at x = 320 (matching centered 0.50 guide dot)
-  // and Test line ~92 px (~6 mm) to the left (and verify flip-invariance!)
+  // Render strip with Control at x = 416 (0.65 guide dot) and Test line ~84 px (~5.4 mm) to the left
   const W = 640, H = 480;
   const rgba = new Uint8Array(W * H * 4);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4;
       let r = 35, g = 40, b = 45;
-      if (x >= 70 && x <= 440 && y >= 205 && y <= 275) {
+      if (x >= 166 && x <= 536 && y >= 205 && y <= 275) {
         r = 242; g = 242; b = 240;
-        const cInk = Math.exp(-0.5 * ((x - 320) / 5.0) ** 2);
-        const tInk = 0.78 * Math.exp(-0.5 * ((x - 228) / 5.2) ** 2);
+        const cInk = Math.exp(-0.5 * ((x - 416) / 5.0) ** 2);
+        const tInk = 0.78 * Math.exp(-0.5 * ((x - 332) / 5.2) ** 2);
         const ink = Math.max(cInk, tInk);
         r = Math.round(r - ink * 45);
         g = Math.round(g - ink * 185);
