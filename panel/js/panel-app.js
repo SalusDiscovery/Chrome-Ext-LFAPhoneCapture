@@ -77,8 +77,11 @@
   let audioCtx = null;
   let pendingRemoteTabId = null;
 
+  const DEFAULT_PHONE_URL = 'https://salusdiscovery.github.io/Chrome-Ext-LFAPhoneCapture/';
+  const LEGACY_PLACEHOLDER_URL = 'https://jaywarrick.github.io/Chrome-Ext-LFAPhoneCapture/';
+
   const state = {
-    phoneBaseUrl: 'https://jaywarrick.github.io/Chrome-Ext-LFAPhoneCapture/',
+    phoneBaseUrl: DEFAULT_PHONE_URL,
     signalServer: P2P.DEFAULT_SIGNAL_SERVER,
     hotkey: HK.DEFAULT_HOTKEY,
     pxTestSide: 160,
@@ -155,7 +158,7 @@
     return new Promise((resolve) => {
       const apply = (s) => {
         if (!s) return;
-        if (s.phoneBaseUrl) state.phoneBaseUrl = s.phoneBaseUrl;
+        if (s.phoneBaseUrl && s.phoneBaseUrl !== LEGACY_PLACEHOLDER_URL) state.phoneBaseUrl = s.phoneBaseUrl;
         if (s.signalServer) state.signalServer = s.signalServer;
         if (s.hotkey) state.hotkey = s.hotkey;
         if (Number.isFinite(s.pxTestSide)) state.pxTestSide = s.pxTestSide;
@@ -432,7 +435,7 @@
 
     playChime(true);
     showToast(true, toastMsg);
-    elCapturePlot.setResult(packet, crop);
+    elCapturePlot.setResult(packet, crop, null, vectors);
 
     const entry = {
       id: rowRes.captureId,
@@ -500,7 +503,7 @@
         </div>
       `;
       row.querySelector('[data-act="inspect"]').addEventListener('click', () => {
-        elCapturePlot.setResult(item.packet, item.crop);
+        elCapturePlot.setResult(item.packet, item.crop, null, item.vectors);
         elCaptureBox.open = true;
         renderHistory(item.id);
       });

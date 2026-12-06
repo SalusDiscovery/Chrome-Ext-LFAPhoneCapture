@@ -27,7 +27,7 @@ Instead of streaming compressed video (which suffers from YUV 4:2:0 chroma loss,
 Mobile browsers (iOS Safari & Android Chrome) strictly require **HTTPS** to open the phone's rear camera:
 1. Push this repository to GitHub.
 2. Go to **Repo Settings → Pages → Source: Deploy from a branch → Branch: `main` → Folder: `/docs` → Save**.
-3. Copy your GitHub Pages URL (e.g., `https://<username>.github.io/Chrome-Ext-LFAPhoneCapture/`) into **Settings → Hosted HTTPS Phone App URL** inside the Chrome Side Panel.
+3. Copy your GitHub Pages URL (default: `https://salusdiscovery.github.io/Chrome-Ext-LFAPhoneCapture/`) into **Settings → Hosted HTTPS Phone App URL** inside the Chrome Side Panel.
 4. Scan the QR code with your phone camera!
 
 > **Instant Local Testing (Before Enabling GitHub Pages):** Click **`Test in Local Tab`** right under the QR code in the Chrome Side Panel to open the phone app in a local Chrome tab and verify the full QR-URL → WebRTC P2P → Capture → PC Clipboard flow immediately!

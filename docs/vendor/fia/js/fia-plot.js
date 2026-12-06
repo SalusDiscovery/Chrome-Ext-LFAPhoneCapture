@@ -862,7 +862,7 @@
             asinhCofactor: parseFloat(this.getAttribute('asinh-cofactor') || '5')
           });
         }
-        setResult(packet, sourceElOrCrop, cropOpts) {
+        setResult(packet, sourceElOrCrop, cropOpts, vectors) {
           if (!this._view) this.connectedCallback();
           let crop = null;
           if (sourceElOrCrop && sourceElOrCrop.canvas) {
@@ -870,7 +870,11 @@
           } else if (sourceElOrCrop) {
             crop = extractAlignedStripCrop(sourceElOrCrop, packet, cropOpts);
           }
-          this._view.update(packet, null, crop);
+          this._view.update(packet, vectors || null, crop);
+        }
+        setOptions(patch) {
+          if (!this._view) this.connectedCallback();
+          this._view.setOptions(patch);
         }
         exportSnapshot() {
           return this._view ? this._view.exportSnapshot() : null;
