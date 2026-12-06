@@ -65,9 +65,15 @@ self.onmessage = async function(ev) {
         throw new Error(`WASM module factory '${factoryName}' not found after loading ${wasmJsUrl}`);
       }
       // Inside a Web Worker, Emscripten defaults scriptDirectory to self.location.href
-      // (fia-worker.js), so locateFile must resolve .wasm artifacts relative to wasmJsUrl.
+      // (fia-worker.js), so locateFile must resolve .wasm artifacts relative to wasmJsUrl
+      // and preserve any cache-busting query string (?v=...) on the .wasm fetch!
+      const wasmSearch = new URL(wasmJsUrl).search || '';
       mod = await factory({
-        locateFile: (filePath) => new URL(filePath, wasmJsUrl).href
+        locateFile: (filePath) => {
+          const u = new URL(filePath, wasmJsUrl);
+          if (wasmSearch && !u.search) u.search = wasmSearch;
+          return u.href;
+        }
       });
       if (typeof mod[createFnName] !== 'function') {
         throw new Error(`Computer creator '${createFnName}' not exported by WASM module`);

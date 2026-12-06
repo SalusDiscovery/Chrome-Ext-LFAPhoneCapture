@@ -174,8 +174,9 @@ const HK = require('../shared/js/hotkey-util.js');
   const headers = FMT.buildHeaderColumns(received.packet, opts);
   const row = FMT.formatRowTsv(received.packet, pcVecs, opts);
   assert.equal(headers.length, row.cols.length);
+  assert.deepEqual(headers.slice(0, 6), ['T_Peak', 'C_Peak', 'TC_Peak', 'T_AUC', 'C_AUC', 'TC_AUC']);
   assert.ok(parseFloat(row.cols[headers.indexOf('px_0')]) > 80, 'PC px_0 must land directly on Control peak');
-  assert.ok(parseFloat(row.cols[headers.indexOf('T_A_Peak')]) > 50, 'PC T_A_Peak must preserve strong test signal');
+  assert.ok(parseFloat(row.cols[headers.indexOf('T_Peak')]) > 50, 'PC T_Peak must preserve strong test signal');
 
   assert.equal(HK.matchesHotkey({ code: 'Space', key: ' ', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, HK.DEFAULT_HOTKEY), true);
   console.log(`[PASS] Chrome-Ext-LFAPhoneCapture full suite passed! (QR v${QR.encodeMatrix('https://example.com/?r=fia-1234567890abcdef#k=1234567890123456789012').version}, AES-GCM E2E OK, Phone WASM -> P2P -> PC TSV: C=${received.packet.data.control.signal.toFixed(1)}, T_A=${received.packet.data.lines[0].signal.toFixed(1)}, cols=${row.cols.length})`);

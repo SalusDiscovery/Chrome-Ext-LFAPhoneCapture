@@ -311,14 +311,21 @@
 
     const cols = [];
 
-    // 1. Critical Quantitative KPIs FIRST (C_Peak, T_Peak, TC_Peak, C_AUC, T_AUC, TC_AUC)
+    // 1. Critical Quantitative KPIs FIRST: T_Peak, C_Peak, TC_Peak, T_AUC, C_AUC, TC_AUC
+    const singleLine = (lineIds.length === 1);
+    for (const id of lineIds) {
+      cols.push(singleLine ? 'T_Peak' : `${id}_Peak`);
+    }
     cols.push('C_Peak');
     for (const id of lineIds) {
-      cols.push(`${id}_Peak`, `${id}_TC_Peak_Ratio`);
+      cols.push(singleLine ? 'TC_Peak' : `${id}_TC_Peak`);
     }
-    cols.push('C_AUC_px');
     for (const id of lineIds) {
-      cols.push(`${id}_AUC_px`, `${id}_TC_AUC_Ratio`);
+      cols.push(singleLine ? 'T_AUC' : `${id}_AUC`);
+    }
+    cols.push('C_AUC');
+    for (const id of lineIds) {
+      cols.push(singleLine ? 'TC_AUC' : `${id}_TC_AUC`);
     }
 
     // 2. Identity & Quality Metadata (9 cols)
@@ -382,14 +389,20 @@
     const resolvedLines = lineIds.map((id, i) => lines.find((x) => x && x.id === id) || lines[i] || null);
     const cols = [];
 
-    // 1. Critical Quantitative KPIs FIRST (C_Peak, T_Peak, TC_Peak, C_AUC, T_AUC, TC_AUC)
+    // 1. Critical Quantitative KPIs FIRST: T_Peak, C_Peak, TC_Peak, T_AUC, C_AUC, TC_AUC
+    for (const ln of resolvedLines) {
+      cols.push(ln ? fmtNum(ln.signal, dec) : '');
+    }
     cols.push(fmtNum(ctrl.signal, dec));
     for (const ln of resolvedLines) {
-      cols.push(ln ? fmtNum(ln.signal, dec) : '', ln ? fmtNum(ln.ratio_to_control, rDec) : '');
+      cols.push(ln ? fmtNum(ln.ratio_to_control, rDec) : '');
+    }
+    for (const ln of resolvedLines) {
+      cols.push(ln ? fmtNum(ln.auc, 1) : '');
     }
     cols.push(fmtNum(ctrl.auc, 1));
     for (const ln of resolvedLines) {
-      cols.push(ln ? fmtNum(ln.auc, 1) : '', ln ? fmtNum(ln.auc_ratio_to_control, rDec) : '');
+      cols.push(ln ? fmtNum(ln.auc_ratio_to_control, rDec) : '');
     }
 
     // 2. Identity & Quality Metadata

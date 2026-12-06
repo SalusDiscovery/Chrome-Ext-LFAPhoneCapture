@@ -18,6 +18,7 @@ fi
 GIT_SHA="$(git -C "${UPSTREAM}" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
 SYNC_UTC="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 WASM_BYTES="$(wc -c < "${UPSTREAM}/wasm/dist/lfa_computer.wasm" | tr -d ' ')"
+WASM_HASH="$(shasum -a 256 "${UPSTREAM}/wasm/dist/lfa_computer.wasm" | awk '{print substr($1,1,10)}')"
 
 sync_target() {
   local dest="$1"
@@ -27,10 +28,14 @@ sync_target() {
   for f in fia-camera-source.js fia-stream.js fia-worker.js fia-overlay.js fia-plot.js; do
     cp "${UPSTREAM}/wasm/js/${f}" "${dest}/js/${f}"
   done
+  cat > "${dest}/build-id.js" <<EOF
+window.FIA_WASM_BUILD = "${WASM_HASH}";
+EOF
   cat > "${dest}/VERSION.json" <<EOF
 {
   "source_repo": "C-Library-FastImageAnalysis",
   "source_commit": "${GIT_SHA}",
+  "wasm_hash": "${WASM_HASH}",
   "synced_utc": "${SYNC_UTC}",
   "wasm_bytes": ${WASM_BYTES}
 }
@@ -40,6 +45,12 @@ EOF
 sync_target "${REPO_ROOT}/panel/vendor/fia"
 sync_target "${REPO_ROOT}/docs/vendor/fia"
 
+# Stamp fresh cache-buster query strings in docs/index.html so mobile browsers
+# never run stale cached WASM/JS from GitHub Pages (which defaults to max-age=600).
+if [[ -f "${REPO_ROOT}/docs/index.html" ]]; then
+  sed -E -i '' "s/\\?v=[a-f0-9]+/?v=${WASM_HASH}/g" "${REPO_ROOT}/docs/index.html"
+fi
+
 # Keep docs/js/ copies of shared browser modules in sync for GitHub Pages (/docs root)
 mkdir -p "${REPO_ROOT}/docs/js"
 for f in p2p-link.js; do
@@ -48,4 +59,4 @@ for f in p2p-link.js; do
   fi
 done
 
-echo "Synced fia WASM (${WASM_BYTES} bytes) + 5 JS SDK files (${GIT_SHA}) -> panel/vendor/fia & docs/vendor/fia"
+echo "Synced fia WASM (${WASM_BYTES} bytes, hash=${WASM_HASH}) + 5 JS SDK files (${GIT_SHA}) -> panel/vendor/fia & docs/vendor/fia"

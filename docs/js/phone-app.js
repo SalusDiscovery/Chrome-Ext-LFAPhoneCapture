@@ -172,9 +172,10 @@
 
   // --- WASM Engine ---
   async function initWasm() {
+    const bv = encodeURIComponent(window.FIA_WASM_BUILD || String(Date.now()));
     stream = new window.FIAStream({
-      workerUrl: './vendor/fia/js/fia-worker.js',
-      wasmJsUrl: './vendor/fia/dist/lfa_computer.js',
+      workerUrl: `./vendor/fia/js/fia-worker.js?v=${bv}`,
+      wasmJsUrl: `./vendor/fia/dist/lfa_computer.js?v=${bv}`,
       config: lfaConfig,
       fps: 15,
       overlayContainerEl: elOverlayLayer,
@@ -412,10 +413,17 @@
         if (!msg || !msg.type) return;
         if (msg.type === 'config_update') {
           if (msg.lfaConfig) {
+            const prevOrient = lfaConfig.guide_orientation;
             Object.assign(lfaConfig, msg.lfaConfig);
+            if (lfaConfig.guide_orientation !== 'auto' && Number.isFinite(lfaConfig.test_offset_mm)) {
+              lfaConfig.test_offset_mm = -Math.abs(lfaConfig.test_offset_mm);
+            }
             updateGuideButtonUI();
             if (stream && stream.ready) {
               await stream.updateConfig(lfaConfig);
+              if (lfaConfig.guide_orientation !== prevOrient) {
+                await stream.reset();
+              }
             }
           }
           if (typeof msg.requireLocked === 'boolean') {

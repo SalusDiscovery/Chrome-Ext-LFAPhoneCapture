@@ -1,0 +1,1 @@
+window.FIA_WASM_BUILD = "983779e21b";
