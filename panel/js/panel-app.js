@@ -731,10 +731,7 @@
           text: `⚠ ${reason}`
         }).catch(() => {});
       }
-      if (insertRes.inserted) {
-      lastPolledCursorKey = '';
-    }
-    pendingRemoteTabId = null;
+      pendingRemoteTabId = null;
       return;
     }
 
