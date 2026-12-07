@@ -39,6 +39,20 @@
     return out;
   }
 
+  // Exact illumination-invariant baseline-relative contrast stretch (matches tools/src/signal.cpp adjustIntensity):
+  // Maps local membrane baseline bg[i] -> 0 while pinning full darkness 255 -> 255:
+  //   sig_rel[i] = (x[i] - bg[i]) * (255 / (255 - bg[i]))
+  function adjustIntensityVec(x, bgVec, oldMax, newMin, newMax) {
+    const n = Math.min(x.length, bgVec.length);
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const denom = oldMax - bgVec[i];
+      const ratio = Math.abs(denom) > 1e-6 ? ((newMax - newMin) / denom) : 0.0;
+      out[i] = (x[i] - bgVec[i]) * ratio + newMin;
+    }
+    return out;
+  }
+
   // Exact O(N) Pentadiagonal SPD LDL^T Asymmetric Least Squares baseline (matches tools/src/signal.cpp)
   function baselineALS(y, lambda, p, maxIter, presmoothW) {
     const n = y.length;
@@ -218,10 +232,13 @@
       presmooth_w: 0
     }, params || {});
 
-    // 1. Optional Step-1 Global ALS re-baselining
+    // 1. Step-1 Global ALS baseline + illumination-invariant scaling (for raw rows) or residual correction
     const globalLambda = Math.max(1.0, swPx * p.als_lambda_factor);
     const step1 = baselineALS(rawIn, globalLambda, p.als_p, 25, p.presmooth_w);
-    const sigRel = step1.corrected;
+    const isRawSource = String(parsed.vecSource || '').toLowerCase() === 'raw';
+    const sigRel = isRawSource
+      ? adjustIntensityVec(step1.smoothed, step1.baseline, 255.0, 0.0, 255.0)
+      : step1.corrected;
 
     // 2. Peak Gaussian smoothing
     const quantW = p.peak_smooth_mult > 0.01 ? Math.max(1.5, p.peak_smooth_mult * swPx) : 0;

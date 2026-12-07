@@ -1,1 +1,1 @@
-window.FIA_WASM_BUILD = "285709a212";
+window.FIA_WASM_BUILD = "e49e1d70e6";
