@@ -20,8 +20,7 @@
   const elBtnToggleCam = $('btnToggleCam');
   const elBtnHeroStart = $('btnHeroStart');
   const elVideo = $('videoEl');
-  const elZoomCanvas = $('zoomCanvas');
-  const zoomCtx = elZoomCanvas ? elZoomCanvas.getContext('2d') : null;
+  const elStageZoomWrap = $('stageZoomWrap');
   const elOverlayLayer = $('overlayLayer');
   const elStageCta = $('stageCta');
   const elLivePlot = $('livePlot');
@@ -34,13 +33,13 @@
   ];
 
   const ZOOM_CYCLE = [2.0, 3.0, 1.0];
+  const SCREEN_TICK_NORM = 0.68; // Visual Control dot position on screen (68% right in Land, 32% from top in Port)
 
   let link = null;
   let camera = null;
   let stream = null;
   let camRunning = false;
-  let targetZoom = 2.0; // Default 2x zoom removes background clutter & eases guide alignment
-  let activeDigitalZoom = 1.0;
+  let targetZoom = 2.0; // Pure browser-side 2x pseudo-zoom (native 1x lens -> zero camera switching & zero clipping!)
   let torchWanted = true; // Auto-enable rear camera light for consistent LFA illumination
   let lastPacket = null;
   let lastVectors = null;
@@ -72,10 +71,14 @@
     compute_auc: true
   };
 
-  function setZoomCanvasVisible(show) {
-    if (!elZoomCanvas) return;
-    elZoomCanvas.hidden = !show;
-    elZoomCanvas.style.display = show ? 'block' : 'none';
+  function syncGuideForZoom() {
+    const z = Math.max(1.0, Number(targetZoom) || 1.0);
+    // Map desired on-screen tick position (SCREEN_TICK_NORM) into full 1x sensor coordinates so the
+    // dot and stroke stay visually identical under CSS scale(z) while WASM sees the full uncropped 1x frame!
+    lfaConfig.guide_tick_norm = +(0.5 + (SCREEN_TICK_NORM - 0.5) / z).toFixed(4);
+    lfaConfig.guide_line_width = +(6.0 / z).toFixed(2);
+    lfaConfig.guide_dot_radius = +(24.0 / z).toFixed(2);
+    lfaConfig.guide_pos_sigma_frac = +(0.075 / z).toFixed(4);
   }
 
   function renderCornerMsg() {
@@ -107,6 +110,7 @@
   async function applyGuideOrientation(orient, notifyPc) {
     lfaConfig.guide_orientation = orient;
     lfaConfig.registration_mode = orient === 'auto' ? 'auto_strip' : 'guide_assisted';
+    syncGuideForZoom();
     updateGuideButtonUI();
     if (stream && stream.ready) {
       await stream.updateConfig(lfaConfig);
@@ -214,19 +218,6 @@
     liveStatusText = `${stateLbl} · N=${bc}/${bt}${culled > 0 ? ` (-${culled})` : ''}`;
     liveStatusKind = stateStr === 'locked' ? 'ok' : stateStr === 'tracking' ? 'track' : stateStr === 'degraded' ? 'warn' : '';
     renderCornerMsg();
-
-    // If digital center-crop zoom fallback is active, mirror exact cropped frame onto zoomCanvas
-    // so display pixels align 1:1 with the SVG guide & strip box overlays.
-    if (activeDigitalZoom > 1.01 && elZoomCanvas && zoomCtx && stream && stream.sampleCanvas && stream.sampleCanvas.width > 0) {
-      if (elZoomCanvas.width !== stream.sampleCanvas.width || elZoomCanvas.height !== stream.sampleCanvas.height) {
-        elZoomCanvas.width = stream.sampleCanvas.width;
-        elZoomCanvas.height = stream.sampleCanvas.height;
-      }
-      zoomCtx.drawImage(stream.sampleCanvas, 0, 0);
-      setZoomCanvasVisible(true);
-    } else {
-      setZoomCanvasVisible(false);
-    }
 
     let liveCrop = null;
     if (packet?.data?.pose?.valid && stream && stream.sampleCanvas && stream.sampleCanvas.width > 0) {
@@ -363,26 +354,19 @@
   async function applyZoom(factor, announce) {
     targetZoom = Number(factor) || 2.0;
     updateZoomUI();
-    activeDigitalZoom = 1.0;
-    if (camera && camRunning) {
-      let hwApplied = 1.0;
-      const hwRes = await camera.setZoom(targetZoom);
-      if (hwRes && hwRes.ok && hwRes.applied > 1.01) {
-        hwApplied = hwRes.applied;
-      }
-      // If hardware zoom isn't available (or maxed out below targetZoom), apply exact center-crop digital zoom
-      const rem = targetZoom / Math.max(1.0, hwApplied);
-      activeDigitalZoom = rem > 1.05 ? Math.min(4.0, rem) : 1.0;
+    // Pure browser-side pseudo-zoom: keeps camera at native 1x (zero lens switching!) and
+    // feeds the full uncropped 1x frame to WASM so real image data extends past the preview edge!
+    if (elStageZoomWrap) {
+      elStageZoomWrap.style.transform = targetZoom > 1.01 ? `scale(${targetZoom})` : '';
     }
-    if (stream && typeof stream.setDigitalZoom === 'function') {
-      stream.setDigitalZoom(activeDigitalZoom);
-    }
-    if (activeDigitalZoom <= 1.01) {
-      setZoomCanvasVisible(false);
+    syncGuideForZoom();
+    if (stream && stream.ready) {
+      if (typeof stream.setDigitalZoom === 'function') stream.setDigitalZoom(1.0);
+      await stream.updateConfig(lfaConfig);
+      await stream.reset();
     }
     if (announce) {
-      const modeLbl = activeDigitalZoom > 1.01 ? 'digital' : 'optical';
-      showCornerAlert('track', `Zoom: ${targetZoom}× (${modeLbl})`, 1400);
+      showCornerAlert('track', `View Zoom: ${targetZoom}×`, 1400);
     }
   }
 
@@ -430,9 +414,6 @@
     camRunning = false;
     elBtnToggleCam.textContent = 'Start';
     elBtnToggleCam.classList.add('btn-primary');
-    setZoomCanvasVisible(false);
-    activeDigitalZoom = 1.0;
-    if (stream && typeof stream.setDigitalZoom === 'function') stream.setDigitalZoom(1.0);
     updateTorchUI();
     elStageCta.style.display = 'flex';
   }
@@ -481,6 +462,7 @@
             if (lfaConfig.guide_orientation !== 'auto' && Number.isFinite(lfaConfig.test_offset_mm)) {
               lfaConfig.test_offset_mm = -Math.abs(lfaConfig.test_offset_mm);
             }
+            syncGuideForZoom();
             updateGuideButtonUI();
             if (stream && stream.ready) {
               await stream.updateConfig(lfaConfig);
@@ -530,7 +512,10 @@
 
   // Boot
   (async function boot() {
-    setZoomCanvasVisible(false);
+    syncGuideForZoom();
+    if (elStageZoomWrap && targetZoom > 1.01) {
+      elStageZoomWrap.style.transform = `scale(${targetZoom})`;
+    }
     updateGuideButtonUI();
     updateZoomUI();
     await initWasm();

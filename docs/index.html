@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>FIA LFA Phone Reader — P2P Capture</title>
-  <link rel="stylesheet" href="./css/phone.css?v=ba382cb8fb" />
+  <link rel="stylesheet" href="./css/phone.css?v=26755fda30" />
 </head>
 <body>
   <div class="phone-shell">
@@ -32,9 +32,10 @@
       </div>
 
       <div class="stage">
-        <video id="videoEl" playsinline muted></video>
-        <canvas id="zoomCanvas" class="zoom-canvas" hidden></canvas>
-        <div id="overlayLayer" class="overlay-layer"></div>
+        <div id="stageZoomWrap" class="stage-zoom-wrap">
+          <video id="videoEl" playsinline muted></video>
+          <div id="overlayLayer" class="overlay-layer"></div>
+        </div>
         <!-- Single non-jittering message overlay in the top-left corner of the video feed -->
         <div id="videoCornerMsg" class="video-corner-msg">Ready — start camera</div>
         <div id="stageCta" class="stage-cta">
@@ -63,14 +64,14 @@
   </div>
 
   <!-- Vendored C-Library-FastImageAnalysis SDK (auto-versioned by sync_fia_deps.sh) -->
-  <script src="./vendor/fia/build-id.js?v=ba382cb8fa"></script>
-  <script src="./vendor/fia/js/fia-camera-source.js?v=ba382cb8fa"></script>
-  <script src="./vendor/fia/js/fia-overlay.js?v=ba382cb8fa"></script>
-  <script src="./vendor/fia/js/fia-plot.js?v=ba382cb8fa"></script>
-  <script src="./vendor/fia/js/fia-stream.js?v=ba382cb8fa"></script>
+  <script src="./vendor/fia/build-id.js?v=26755fda30"></script>
+  <script src="./vendor/fia/js/fia-camera-source.js?v=26755fda30"></script>
+  <script src="./vendor/fia/js/fia-overlay.js?v=26755fda30"></script>
+  <script src="./vendor/fia/js/fia-plot.js?v=26755fda30"></script>
+  <script src="./vendor/fia/js/fia-stream.js?v=26755fda30"></script>
 
   <!-- P2P WebRTC Link + Mobile Controller -->
-  <script src="./js/p2p-link.js?v=ba382cb8fa"></script>
-  <script src="./js/phone-app.js?v=ba382cb8fb"></script>
+  <script src="./js/p2p-link.js?v=26755fda30"></script>
+  <script src="./js/phone-app.js?v=26755fda30"></script>
 </body>
 </html>

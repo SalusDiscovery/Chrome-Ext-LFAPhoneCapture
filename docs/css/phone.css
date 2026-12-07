@@ -138,24 +138,28 @@ html, body {
   border: 1px solid var(--border);
 }
 
-.stage video,
-.stage .zoom-canvas {
+.stage-zoom-wrap {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: center center;
+  transition: transform 0.14s ease-out;
+  will-change: transform;
+}
+
+.stage-zoom-wrap video {
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
 }
 
-.stage .zoom-canvas {
+.stage-zoom-wrap .overlay-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-
-.stage .zoom-canvas[hidden] {
-  display: none !important;
-}
-.stage .overlay-layer { position: absolute; inset: 0; pointer-events: none; }
 
 /* Single compact overlaid message badge in the top-left corner of the video feed */
 .video-corner-msg {
