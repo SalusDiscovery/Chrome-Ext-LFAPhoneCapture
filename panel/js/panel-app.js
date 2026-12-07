@@ -181,7 +181,7 @@
       test_search_sigma_mm: 1.0,
       magenta_ratio_penalty: 2.0,
       min_peak_mad_mult: 3.5,
-      lock_max_ctrl_rel_dev: 0.03,
+      lock_max_ctrl_rel_dev: 0.06,
       lock_require_zero_outliers: true,
       compute_auc: true
     }
@@ -259,6 +259,7 @@
           Object.assign(state.lfaConfig, s.lfaConfig);
           if (state.lfaConfig.test_search_sigma_mm === 3.15) state.lfaConfig.test_search_sigma_mm = 1.0;
           if (state.lfaConfig.test_offset_mm === -5.5) state.lfaConfig.test_offset_mm = -5.0;
+          if (state.lfaConfig.lock_max_ctrl_rel_dev === 0.03) state.lfaConfig.lock_max_ctrl_rel_dev = 0.06;
         }
       };
       try {
@@ -375,7 +376,7 @@
     elInAdaptiveGainPct.value = String(Math.round((c.adaptive_auc_gain_thresh ?? 0.055) * 1000) / 10);
     elInPeakWinMult.value = String(c.peak_win_mult ?? 3.2);
     elChkSubChord.checked = Boolean(c.warrick_subtract_chord);
-    elInLockDevPct.value = String(Math.round((c.lock_max_ctrl_rel_dev ?? 0.03) * 1000) / 10);
+    elInLockDevPct.value = String(Math.round((c.lock_max_ctrl_rel_dev ?? 0.06) * 1000) / 10);
     elChkLockZeroOutliers.checked = c.lock_require_zero_outliers !== false;
 
     syncReanalyzeInputsFromConfig();
