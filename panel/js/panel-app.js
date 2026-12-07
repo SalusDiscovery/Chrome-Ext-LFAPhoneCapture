@@ -142,6 +142,7 @@
   let recordingHotkey = false;
   let audioCtx = null;
   let pendingRemoteTabId = null;
+  let captureQueue = Promise.resolve();
   let sheetPlotAsinh = false;
   let lastPlottedSheet = null;
   let originalPlottedSheet = null;
@@ -541,7 +542,12 @@
     }
 
     if (msg.type === 'capture_payload' && msg.packet) {
-      await handleIncomingPhoneCapture(msg);
+      captureQueue = captureQueue
+        .then(() => handleIncomingPhoneCapture(msg))
+        .catch((err) => {
+          showToast(false, `Capture error: ${err && err.message ? err.message : err}`);
+        });
+      await captureQueue;
     }
   }
 
@@ -646,14 +652,17 @@
     }
 
     playChime(true);
+    const skipNote = (!insertRes.inserted && insertRes.reason && state.autoInsertSheets)
+      ? ` (${insertRes.reason})`
+      : '';
     const insertSummary = insertRes.inserted
       ? `Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} · Copied`
-      : null;
+      : `${rowRes.cols.length} cols · Copied${skipNote}`;
     showToast(
       true,
       insertRes.inserted
         ? `✓ Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} (${rowRes.timestamp})`
-        : `Copied at ${rowRes.timestamp} — Press Cmd+V, ↓`
+        : `Copied at ${rowRes.timestamp}${skipNote} — Press Cmd+V, ↓`
     );
 
     const entry = {
