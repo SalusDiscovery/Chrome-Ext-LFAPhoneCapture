@@ -152,6 +152,8 @@
   let sheetPlotAsinh = false;
   let lastPlottedSheet = null;
   let originalPlottedSheet = null;
+  let lastPolledCursorKey = '';
+  let sheetPollInFlight = false;
 
   const state = {
     phoneBaseUrl: DEFAULT_PHONE_URL,
@@ -729,7 +731,10 @@
           text: `⚠ ${reason}`
         }).catch(() => {});
       }
-      pendingRemoteTabId = null;
+      if (insertRes.inserted) {
+      lastPolledCursorKey = '';
+    }
+    pendingRemoteTabId = null;
       return;
     }
 
@@ -831,6 +836,9 @@
           resolve({ inserted: false });
         }
       });
+    }
+    if (insertRes.inserted) {
+      lastPolledCursorKey = '';
     }
     pendingRemoteTabId = null;
 
@@ -1021,6 +1029,9 @@
           : 'No LFA profile data in this row';
         renderBlankSheetPlot(rowLabel, msg);
         return { handled: true, plotted: false };
+      }
+      if (resp && resp.rowNum) {
+        renderBlankSheetPlot(rowLabel, resp.error || `Could not read row (${reason || 'unknown'})`);
       }
       return { handled: false, plotted: false, reason, error: resp && resp.error };
     }
@@ -1462,9 +1473,40 @@
       if (msg.type === 'FIA_CAPTURE_TRIGGER') {
         requestRemoteCapture(msg.tabId || null);
       } else if (msg.type === 'FIA_SHEET_ROW_UPDATED' && msg.rowData) {
-        applySheetRowResponse(msg.rowData, { silent: true });
+        const rd = msg.rowData;
+        if (rd && rd.rowNum) {
+          lastPolledCursorKey = ''; // allow next poll to sync key cleanly
+        }
+        applySheetRowResponse(rd, { silent: true });
       }
     });
+  }
+
+  // Lightweight Side Panel cursor poller via chrome.scripting (works even on already-open
+  // Google Sheets tabs after extension reload AND when switching between Google Sheets tabs!).
+  // Only fetches sheet TSV when (tabId, spreadsheet, gid, rowNum) actually changes.
+  function startSheetCursorPoller() {
+    if (!isExt || !chrome.runtime || !chrome.runtime.sendMessage) return;
+    setInterval(() => {
+      if (sheetPollInFlight || document.hidden) return;
+      sheetPollInFlight = true;
+      try {
+        chrome.runtime.sendMessage(
+          { type: 'FIA_POLL_ACTIVE_SHEET_CURSOR', lastKey: lastPolledCursorKey },
+          (res) => {
+            sheetPollInFlight = false;
+            if (chrome.runtime.lastError || !res || !res.ok) return;
+            if (res.unchanged) return;
+            lastPolledCursorKey = res.cursorKey || '';
+            if (res.rowData) {
+              applySheetRowResponse(res.rowData, { silent: true });
+            }
+          }
+        );
+      } catch (_) {
+        sheetPollInFlight = false;
+      }
+    }, 350);
   }
 
   // Boot
@@ -1476,6 +1518,7 @@
     syncInputsFromState();
     saveSettings();
     pullAndPlotSheetRow({ silent: true, forceRefresh: false });
+    startSheetCursorPoller();
     await startNewPairingSession(false);
   })();
 })();

@@ -32,11 +32,11 @@ function injectedReadGoogleSheetCursor() {
     return { ok: false, reason: 'not_google_sheets' };
   }
   const els = [
-    document.getElementById('t-name-box'),
     document.querySelector('#t-name-box input'),
-    document.querySelector('input[aria-label*="Name box" i]'),
     document.querySelector('input.waffle-name-box'),
     document.querySelector('.waffle-name-box input'),
+    document.querySelector('input[aria-label*="Name box" i]'),
+    document.getElementById('t-name-box'),
     document.querySelector('.waffle-name-box')
   ];
   let cellRef = '';
@@ -471,6 +471,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })();
     sendResponse({ ok: true });
     return;
+  }
+
+  if (msg.type === 'FIA_POLL_ACTIVE_SHEET_CURSOR') {
+    (async () => {
+      const tabId = await findTargetTab(msg.tabId || null, true);
+      if (!tabId) {
+        sendResponse({ ok: false, reason: 'no_active_tab' });
+        return;
+      }
+      const cursor = await getGoogleSheetCursor(tabId);
+      if (!cursor || !cursor.ok) {
+        sendResponse(cursor || { ok: false, reason: 'no_cursor' });
+        return;
+      }
+      const cursorKey = `${tabId}|${cursor.baseUrl}|${cursor.gid}|${cursor.rowNum}`;
+      if (msg.lastKey && msg.lastKey === cursorKey) {
+        sendResponse({ ok: true, unchanged: true, cursorKey, cursor });
+        return;
+      }
+      const rowData = await fetchGoogleSheetRowViaServiceWorker(cursor, { forceRefresh: false });
+      sendResponse({ ok: true, unchanged: false, cursorKey, cursor, rowData });
+    })();
+    return true;
   }
 
   if (msg.type === 'FIA_READ_ACTIVE_SHEET_ROW') {

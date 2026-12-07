@@ -169,17 +169,17 @@
 
   function readNameBoxValue() {
     const candidates = [
-      document.getElementById('t-name-box'),
       document.querySelector('#t-name-box input'),
-      document.querySelector('input[aria-label*="Name box" i]'),
       document.querySelector('input.waffle-name-box'),
       document.querySelector('.waffle-name-box input'),
+      document.querySelector('input[aria-label*="Name box" i]'),
+      document.getElementById('t-name-box'),
       document.querySelector('.waffle-name-box')
     ];
     for (const el of candidates) {
       if (!el) continue;
       const v = String((typeof el.value === 'string' && el.value) ? el.value : (el.textContent || '')).trim();
-      if (v) return v;
+      if (v && /\d+/.test(v)) return v;
     }
     return '';
   }
