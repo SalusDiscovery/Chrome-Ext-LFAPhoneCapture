@@ -83,7 +83,7 @@
     // dot and stroke stay visually identical under CSS scale(z) while WASM sees the full uncropped 1x frame!
     lfaConfig.guide_tick_norm = +(0.5 + (SCREEN_TICK_NORM - 0.5) / z).toFixed(4);
     lfaConfig.guide_line_width = +(12.0 / z).toFixed(2);
-    lfaConfig.guide_tick_len_frac = +(0.08 / z).toFixed(4);
+    lfaConfig.guide_tick_len_frac = +(0.16 / z).toFixed(4);
     lfaConfig.guide_dot_radius = +(24.0 / z).toFixed(2);
     lfaConfig.guide_pos_sigma_frac = +(0.075 / z).toFixed(4);
   }
