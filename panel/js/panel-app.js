@@ -175,7 +175,7 @@
       als_lambda_factor: 8.0,
       als_p: 3.16227766e-6,
       local_als_lambda_mult: 2.0,
-      peak_smooth_mult: 0.25,
+      peak_smooth_mult: 0.35,
       adaptive_peak_window: true,
       adaptive_auc_gain_thresh: 0.055,
       peak_win_mult: 3.2,
@@ -559,7 +559,7 @@
     elInAlsLambda.value = String(c.als_lambda_factor ?? 8.0);
     elInAlsLogP.value = String(Math.round(Math.log10(Math.max(1e-10, c.als_p || 3.162e-6)) * 10) / 10);
     elInLocalLambda.value = String(c.local_als_lambda_mult ?? 2.0);
-    elInPeakSmooth.value = String(c.peak_smooth_mult ?? 0.25);
+    elInPeakSmooth.value = String(c.peak_smooth_mult ?? 0.35);
     elChkAdaptiveWin.checked = c.adaptive_peak_window !== false;
     elInAdaptiveGainPct.value = String(Math.round((c.adaptive_auc_gain_thresh ?? 0.055) * 1000) / 10);
     elInPeakWinMult.value = String(c.peak_win_mult ?? 3.2);
@@ -948,7 +948,7 @@
     elReAlsLambda.value = String(c.als_lambda_factor ?? 8.0);
     elReAlsLogP.value = String(Math.round(Math.log10(Math.max(1e-10, c.als_p || 3.162e-6)) * 10) / 10);
     elReLocalLambda.value = String(c.local_als_lambda_mult ?? 2.0);
-    elRePeakSmooth.value = String(c.peak_smooth_mult ?? 0.25);
+    elRePeakSmooth.value = String(c.peak_smooth_mult ?? 0.35);
     elReAdaptiveWin.checked = c.adaptive_peak_window !== false;
     elReGainPct.value = String(Math.round((c.adaptive_auc_gain_thresh ?? 0.055) * 1000) / 10);
     elRePeakWinMult.value = String(c.peak_win_mult ?? 3.2);

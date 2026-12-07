@@ -220,7 +220,7 @@
       als_p: 3.162e-6,
       local_als_lambda_mult: 2.0,
       local_bg_win_mult: 1.5,
-      peak_smooth_mult: 0.25,
+      peak_smooth_mult: 0.35,
       adaptive_peak_window: true,
       adaptive_auc_gain_thresh: 0.055,
       peak_win_mult: 3.2,

@@ -280,7 +280,7 @@ const HK = require('../shared/js/hotkey-util.js');
     als_lambda_factor: 8.0,
     als_p: 3.162e-6,
     local_als_lambda_mult: 2.0,
-    peak_smooth_mult: 0.25,
+    peak_smooth_mult: 0.35,
     adaptive_peak_window: true,
     adaptive_auc_gain_thresh: 0.055
   });
