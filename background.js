@@ -202,6 +202,20 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
 
     let nextCell = afterPasteCell || startCell;
     if (inserted && autoAdvance) {
+      // When Chrome is in the foreground, Google Sheets can leave focus in the formula bar
+      // right after pasting a row. Pressing Escape exits the formula bar back to normal cell
+      // selection (harmless no-op if already on the grid), allowing ArrowDown to advance cleanly!
+      const curActive = document.activeElement;
+      if (curActive && curActive !== target) {
+        fireKey(curActive, 'Escape', 'Escape', 27);
+      }
+      const formulaInput = document.querySelector('#t-formula-bar-input .cell-input') || document.getElementById('t-formula-bar-input');
+      if (formulaInput && formulaInput !== curActive && formulaInput !== target) {
+        fireKey(formulaInput, 'Escape', 'Escape', 27);
+      }
+      fireKey(target, 'Escape', 'Escape', 27);
+      await pause(60);
+
       if (doc && doc.activeElement !== target) {
         try { target.focus({ preventScroll: true }); } catch (_) {}
       }
@@ -210,6 +224,11 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
       nextCell = readNameBox() || nextCell;
 
       if (nextCell === afterPasteCell || (nextCell && nextCell.includes(':'))) {
+        const curActive2 = document.activeElement;
+        if (curActive2 && curActive2 !== target) {
+          fireKey(curActive2, 'Escape', 'Escape', 27);
+          await pause(50);
+        }
         try { target.focus({ preventScroll: true }); } catch (_) {}
         fireKey(target, 'ArrowDown', 'ArrowDown', 40);
         await pause(110);
