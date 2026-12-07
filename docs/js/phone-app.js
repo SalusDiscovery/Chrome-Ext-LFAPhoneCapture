@@ -45,7 +45,12 @@
   let lastVectors = null;
   let lastTelemetryMs = 0;
   let requireLocked = true;
+  let awaitingAck = false;
+  let ackTimeoutTimer = null;
   let audioCtx = null;
+  let audioUnlocked = false;
+  let sfxAudio = null;
+  let wavUrls = null;
 
   // Single corner message state: temporary alert overrides live strip status for 2.6 s
   let overrideMsgUntil = 0;
@@ -122,25 +127,139 @@
     }
   }
 
-  function playBeep(ok) {
+  // --- Mobile-Safe Audio Engine (iOS Safari + Android Chrome + Active Camera) ---
+  function buildToneWavUrl(notes, sampleRate) {
+    const sr = sampleRate || 22050;
+    let totalSec = 0;
+    for (const n of notes) totalSec = Math.max(totalSec, (n.start || 0) + (n.dur || 0));
+    const numSamples = Math.max(1, Math.ceil(totalSec * sr));
+    const buf = new ArrayBuffer(44 + numSamples * 2);
+    const dv = new DataView(buf);
+    const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(off + i, s.charCodeAt(i)); };
+    writeStr(0, 'RIFF');
+    dv.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, 'WAVE');
+    writeStr(12, 'fmt ');
+    dv.setUint32(16, 16, true);
+    dv.setUint16(20, 1, true);
+    dv.setUint16(22, 1, true);
+    dv.setUint32(24, sr, true);
+    dv.setUint32(28, sr * 2, true);
+    dv.setUint16(32, 2, true);
+    dv.setUint16(34, 16, true);
+    writeStr(36, 'data');
+    dv.setUint32(40, numSamples * 2, true);
+
+    for (let i = 0; i < numSamples; i++) {
+      const t = i / sr;
+      let sample = 0;
+      for (const n of notes) {
+        const dt = t - (n.start || 0);
+        if (dt < 0 || dt > n.dur || !n.freq) continue;
+        const env = Math.min(1, dt / 0.008) * Math.exp(-3.2 * (dt / n.dur));
+        const base = Math.sin(2 * Math.PI * n.freq * dt);
+        const harm = n.bell ? (0.28 * Math.sin(4 * Math.PI * n.freq * dt)) : 0;
+        sample += (base + harm) * (n.amp || 0.6) * env;
+      }
+      const clamped = Math.max(-0.98, Math.min(0.98, sample));
+      dv.setInt16(44 + i * 2, Math.round(clamped * 32767), true);
+    }
+    return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+  }
+
+  function ensureSoundAssets() {
+    if (wavUrls) return;
+    try {
+      wavUrls = {
+        silence: buildToneWavUrl([{ freq: 0, start: 0, dur: 0.02, amp: 0 }]),
+        inserted: buildToneWavUrl([
+          { freq: 880, start: 0.0, dur: 0.11, amp: 0.72, bell: true },
+          { freq: 1318.5, start: 0.095, dur: 0.18, amp: 0.80, bell: true }
+        ])
+      };
+      sfxAudio = new Audio();
+      sfxAudio.setAttribute('playsinline', '');
+      sfxAudio.preload = 'auto';
+      sfxAudio.volume = 1.0;
+    } catch (_) {}
+  }
+
+  function unlockAudio() {
+    ensureSoundAssets();
+    try {
+      if (navigator.audioSession && 'type' in navigator.audioSession) {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (_) {}
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        if (!audioCtx) audioCtx = new AC();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+        // 1-sample silent WebAudio pulse unlocks iOS Safari AudioContext inside user gesture
+        if (!audioUnlocked && audioCtx.state !== 'closed') {
+          const b = audioCtx.createBuffer(1, 1, 22050);
+          const src = audioCtx.createBufferSource();
+          src.buffer = b;
+          src.connect(audioCtx.destination);
+          src.start(0);
+        }
+      }
+    } catch (_) {}
+    if (!audioUnlocked && sfxAudio && wavUrls && wavUrls.silence) {
+      try {
+        sfxAudio.src = wavUrls.silence;
+        const p = sfxAudio.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => { audioUnlocked = true; }).catch(() => {});
+        } else {
+          audioUnlocked = true;
+        }
+      } catch (_) {}
+    }
+  }
+
+  async function playWebAudioSuccess() {
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state === 'suspended') audioCtx.resume();
+      if (audioCtx.state === 'suspended') await audioCtx.resume();
       const now = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.connect(gain);
-      gain.connect(audioCtx.destination);
-      osc.type = ok ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(ok ? 980 : 220, now);
-      if (ok) osc.frequency.setValueAtTime(1320, now + 0.06);
-      gain.gain.setValueAtTime(0.1, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
-      osc.start(now);
-      osc.stop(now + 0.17);
+      const tone = (freq, start, dur, amp) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + start);
+        gain.gain.setValueAtTime(0.001, now + start);
+        gain.gain.linearRampToValueAtTime(amp, now + start + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + start + dur);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + start);
+        osc.stop(now + start + dur + 0.01);
+      };
+      tone(880, 0.0, 0.10, 0.55);
+      tone(1318.5, 0.09, 0.17, 0.62);
     } catch (_) {}
+  }
+
+  // Single unambiguous round-trip success chime (silence = did not land in sheet)
+  function playSuccessChime() {
+    ensureSoundAssets();
+    if (sfxAudio && wavUrls && wavUrls.inserted) {
+      try {
+        sfxAudio.pause();
+        sfxAudio.src = wavUrls.inserted;
+        sfxAudio.currentTime = 0;
+        const p = sfxAudio.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => { playWebAudioSuccess(); });
+        }
+        return;
+      } catch (_) {}
+    }
+    playWebAudioSuccess();
   }
 
   function downsampleArray(typedArr, maxPts) {
@@ -174,16 +293,18 @@
     const connected = isLinkReady();
     const hasStrip = Boolean(lastPacket && lastPacket.data && lastPacket.data.control);
     const isLocked = Boolean(lastPacket && lastPacket.status && String(lastPacket.status.state || '').toLowerCase() === 'locked');
-    elBtnCaptureSend.disabled = !connected || !hasStrip;
-    elBtnCaptureSend.classList.toggle('ready-lock', connected && isLocked);
-    if (!connected) {
+    elBtnCaptureSend.disabled = !connected || !hasStrip || awaitingAck;
+    elBtnCaptureSend.classList.toggle('ready-lock', connected && isLocked && !awaitingAck);
+    if (awaitingAck) {
+      elBtnCaptureSend.textContent = 'SAVING TO SHEET...';
+    } else if (!connected) {
       elBtnCaptureSend.textContent = 'WAITING FOR PC LINK...';
     } else if (!hasStrip) {
       elBtnCaptureSend.textContent = 'ALIGN STRIP IN GUIDE...';
     } else if (isLocked) {
-      elBtnCaptureSend.textContent = 'CAPTURE → PC CLIPBOARD';
+      elBtnCaptureSend.textContent = 'CAPTURE → SHEET';
     } else {
-      elBtnCaptureSend.textContent = requireLocked ? 'HOLD STEADY TO LOCK...' : 'CAPTURE → PC CLIPBOARD';
+      elBtnCaptureSend.textContent = requireLocked ? 'HOLD STEADY TO LOCK...' : 'CAPTURE → SHEET';
     }
   }
 
@@ -253,15 +374,14 @@
     }
   }
 
-  // --- Send Full-Resolution Capture to PC Clipboard ---
+  // --- Send Full-Resolution Capture to PC Clipboard / Google Sheets (Round-Trip Confirmed) ---
   async function sendCaptureToPc(forceRequireLocked) {
+    unlockAudio();
     if (!isLinkReady()) {
-      playBeep(false);
       showCornerAlert('warn', 'Not paired with PC — scan QR in Chrome.');
       return;
     }
     if (!lastPacket || !lastPacket.data || !lastPacket.data.control) {
-      playBeep(false);
       showCornerAlert('warn', 'No LFA strip detected yet.');
       link.send({ type: 'capture_rejected', reason: 'No LFA strip detected on phone.' }).catch(() => {});
       return;
@@ -269,7 +389,6 @@
     const mustLock = (typeof forceRequireLocked === 'boolean') ? forceRequireLocked : requireLocked;
     const stateStr = String(lastPacket.status?.state || '').toLowerCase();
     if (mustLock && stateStr !== 'locked') {
-      playBeep(false);
       const reason = `Strip ${stateStr.toUpperCase()} — hold steady to LOCK.`;
       showCornerAlert('warn', reason);
       link.send({ type: 'capture_rejected', reason }).catch(() => {});
@@ -309,12 +428,19 @@
     };
 
     try {
-      const transport = await link.send(payload);
-      if (navigator.vibrate) navigator.vibrate(35);
-      playBeep(true);
-      showCornerAlert('ok', `Sent via ${transport === 'p2p' ? 'P2P Wi-Fi' : 'E2E Relay'}...`, 2000);
+      awaitingAck = true;
+      updateCaptureButtonState();
+      await link.send(payload);
+      clearTimeout(ackTimeoutTimer);
+      ackTimeoutTimer = setTimeout(() => {
+        if (!awaitingAck) return;
+        awaitingAck = false;
+        updateCaptureButtonState();
+      }, 2000);
     } catch (e) {
-      playBeep(false);
+      awaitingAck = false;
+      clearTimeout(ackTimeoutTimer);
+      updateCaptureButtonState();
       showCornerAlert('warn', `Send failed: ${e.message || e}`);
     }
   }
@@ -379,6 +505,7 @@
   }
 
   async function startCamera() {
+    unlockAudio();
     if (!camera) await refreshCameras(false);
     elStageCta.style.display = 'none';
     try {
@@ -401,6 +528,10 @@
       if (stream && stream.ready) {
         await stream.reset();
         stream.startVideo(elVideo);
+      }
+      // Re-resume AudioContext in case getUserMedia temporarily paused audio on iOS Safari
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
       }
     } catch (e) {
       elStageCta.style.display = 'flex';
@@ -478,12 +609,30 @@
         } else if (msg.type === 'remote_capture_request') {
           await sendCaptureToPc(msg.requireLocked);
         } else if (msg.type === 'capture_ack') {
-          showCornerAlert('ok', `✓ Copied ${msg.captureId} (${msg.shortStats})`, 3000);
+          awaitingAck = false;
+          clearTimeout(ackTimeoutTimer);
+          updateCaptureButtonState();
+          if (msg.inserted) {
+            playSuccessChime();
+            if (navigator.vibrate) navigator.vibrate(45);
+            const cellInfo = msg.startCell
+              ? `${msg.startCell}${msg.nextCell && msg.nextCell !== msg.startCell ? '→' + msg.nextCell : ''}`
+              : 'Sheet';
+            showCornerAlert('ok', `✓ Saved (${cellInfo})`, 2200);
+          } else {
+            const why = msg.reason ? ` (${msg.reason})` : '';
+            showCornerAlert('warn', `Not inserted${why}`, 2600);
+          }
         }
       }
     });
     await link.start();
   }
+
+  // Unlock audio on the very first tap anywhere on the phone page (iOS Safari / Android Chrome requirement)
+  const onFirstGesture = () => { unlockAudio(); };
+  window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+  window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
 
   // UI Wire-up
   elBtnGuideToggle.addEventListener('click', () => {

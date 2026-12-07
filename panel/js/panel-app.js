@@ -651,6 +651,10 @@
       link.send({
         type: 'capture_ack',
         captureId: rowRes.captureId,
+        inserted: Boolean(insertRes.inserted),
+        startCell: insertRes.startCell || '',
+        nextCell: insertRes.nextCell || '',
+        reason: insertRes.reason || '',
         shortStats: insertRes.inserted
           ? `${shortStats} · Inserted ${insertRes.startCell || ''}`
           : shortStats
