@@ -243,4 +243,38 @@
       }
     });
   }
+
+  // Live Google Sheets row-selection watcher: notifies the Side Panel whenever the selected
+  // row or sheet tab changes (in ANY column, including prepended condition columns!) so the
+  // profile plot follows your cursor automatically without needing to click a Plot button.
+  if (window.top === window && location.hostname === 'docs.google.com' && /\/spreadsheets/.test(location.pathname)) {
+    let lastRowKey = '';
+    let emitTimer = null;
+
+    const checkRowSelection = () => {
+      const cur = readGoogleSheetCursor();
+      if (!cur || !cur.ok) return;
+      const key = `${cur.gid}:${cur.rowNum}`;
+      if (key === lastRowKey) return;
+      lastRowKey = key;
+      clearTimeout(emitTimer);
+      emitTimer = setTimeout(() => {
+        const latest = readGoogleSheetCursor();
+        if (!latest || !latest.ok) return;
+        try {
+          chrome.runtime.sendMessage({
+            type: 'FIA_SHEET_CURSOR_CHANGED',
+            cursor: latest
+          }).catch(() => {});
+        } catch (_) {}
+      }, 110);
+    };
+
+    const scheduleCheck = () => { setTimeout(checkRowSelection, 30); };
+    window.addEventListener('mouseup', scheduleCheck, { passive: true });
+    window.addEventListener('keyup', scheduleCheck, { passive: true });
+    window.addEventListener('click', scheduleCheck, { passive: true });
+    window.addEventListener('hashchange', scheduleCheck, { passive: true });
+    setInterval(checkRowSelection, 300);
+  }
 })();

@@ -33,7 +33,6 @@
     'adaptive_peak_window',
     'adaptive_auc_gain_thresh',
     'peak_win_mult',
-    'warrick_subtract_chord',
     'rolling_frames',
     'rolling_outlier_confidence',
     'test_offset_mm',

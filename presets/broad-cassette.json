@@ -23,7 +23,6 @@
       "adaptive_peak_window": true,
       "adaptive_auc_gain_thresh": 0.055,
       "peak_win_mult": 3.6,
-      "warrick_subtract_chord": false,
       "rolling_frames": 9,
       "rolling_outlier_confidence": 0.99,
       "test_offset_mm": -5.5,

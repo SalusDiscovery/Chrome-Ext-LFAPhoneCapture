@@ -49,7 +49,6 @@
   const elSheetPlotTitle = $('sheetPlotTitle');
   const elSheetPlotMeta = $('sheetPlotMeta');
   const elBtnSheetAsinh = $('btnSheetAsinh');
-  const elBtnCloseSheetPlot = $('btnCloseSheetPlot');
   const elSheetRowPlot = $('sheetRowPlot');
   const elReanalyzeWinBadge = $('reanalyzeWinBadge');
   const elReAlsLambda = $('reAlsLambda');
@@ -59,7 +58,6 @@
   const elReAdaptiveWin = $('reAdaptiveWin');
   const elReGainPct = $('reGainPct');
   const elRePeakWinMult = $('rePeakWinMult');
-  const elReSubChord = $('reSubChord');
   const elBtnApplyReanalyzeToPhone = $('btnApplyReanalyzeToPhone');
   const elBtnResetReanalyze = $('btnResetReanalyze');
 
@@ -132,7 +130,6 @@
   const elChkAdaptiveWin = $('chkAdaptiveWin');
   const elInAdaptiveGainPct = $('inAdaptiveGainPct');
   const elInPeakWinMult = $('inPeakWinMult');
-  const elChkSubChord = $('chkSubChord');
   const elInLockDevPct = $('inLockDevPct');
   const elInLockMaxCulled = $('inLockMaxCulled');
 
@@ -181,7 +178,6 @@
       adaptive_peak_window: true,
       adaptive_auc_gain_thresh: 0.055,
       peak_win_mult: 3.2,
-      warrick_subtract_chord: false,
       rolling_frames: 9,
       rolling_outlier_confidence: 0.99,
       test_offset_mm: -5.0,
@@ -563,7 +559,6 @@
     elChkAdaptiveWin.checked = c.adaptive_peak_window !== false;
     elInAdaptiveGainPct.value = String(Math.round((c.adaptive_auc_gain_thresh ?? 0.055) * 1000) / 10);
     elInPeakWinMult.value = String(c.peak_win_mult ?? 3.2);
-    elChkSubChord.checked = Boolean(c.warrick_subtract_chord);
     elInLockDevPct.value = String(Math.round((c.lock_max_ctrl_rel_dev ?? 0.06) * 1000) / 10);
     elInLockMaxCulled.value = String(c.lock_max_culled_outliers ?? 2);
 
@@ -947,7 +942,6 @@
     elReAdaptiveWin.checked = c.adaptive_peak_window !== false;
     elReGainPct.value = String(Math.round((c.adaptive_auc_gain_thresh ?? 0.055) * 1000) / 10);
     elRePeakWinMult.value = String(c.peak_win_mult ?? 3.2);
-    elReSubChord.checked = Boolean(c.warrick_subtract_chord);
   }
 
   function readReanalyzeParams() {
@@ -961,13 +955,27 @@
       adaptive_peak_window: elReAdaptiveWin.checked,
       adaptive_auc_gain_thresh: (Number.isFinite(gainPct) && gainPct > 0) ? gainPct / 100.0 : 0.055,
       peak_win_mult: Math.max(0.8, parseFloat(elRePeakWinMult.value) || 3.2),
-      warrick_subtract_chord: elReSubChord.checked,
       local_bg_mode: state.lfaConfig.local_bg_mode,
       test_offset_mm: state.lfaConfig.test_offset_mm,
       test_min_dist_mm: state.lfaConfig.test_min_dist_mm,
       test_beta_mode_t: state.lfaConfig.test_beta_mode_t,
       test_search_sigma_mm: state.lfaConfig.test_search_sigma_mm
     };
+  }
+
+  function renderBlankSheetPlot(titleText, metaText) {
+    originalPlottedSheet = null;
+    lastPlottedSheet = null;
+    elSheetPlotTitle.textContent = titleText || 'Sheet Row Plot';
+    elSheetPlotMeta.textContent = metaText || 'Select a data row in Google Sheets to inspect its profile.';
+    elReanalyzeWinBadge.textContent = '';
+    elSheetPlotCard.hidden = false;
+    elSheetRowPlot.setOptions({
+      yMax: 150,
+      asinh: sheetPlotAsinh,
+      asinhCofactor: 5.0
+    });
+    elSheetRowPlot.setResult(null, null, null, null);
   }
 
   function renderParsedSheetPlot(parsed, sourceLabel, isReanalyzed) {
@@ -997,22 +1005,73 @@
     renderParsedSheetPlot(updated, originalPlottedSheet.sourceLabel, true);
   }
 
-  async function pullAndPlotSheetRow() {
+  function applySheetRowResponse(resp, opts) {
+    const silent = Boolean(opts && opts.silent);
+    const rowLabel = (resp && resp.rowNum)
+      ? `Row ${resp.rowNum}${resp.cellRef ? ' (' + resp.cellRef + ')' : ''}`
+      : 'Sheet Row';
+
+    if (!resp || !resp.ok) {
+      const reason = resp && resp.reason;
+      if (reason === 'empty_row' || reason === 'header_row') {
+        const msg = reason === 'header_row'
+          ? 'Header row — no profile data'
+          : 'No LFA profile data in this row';
+        renderBlankSheetPlot(rowLabel, msg);
+        return { handled: true, plotted: false };
+      }
+      return { handled: false, plotted: false, reason, error: resp && resp.error };
+    }
+
+    const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(cell || '').trim()));
+    let headerCols = null;
+    let rowCols = null;
+    if (Array.isArray(resp.rowCols)) {
+      headerCols = resp.headerCols || null;
+      rowCols = resp.rowCols;
+    } else if (resp.rowCsv) {
+      const hdrRows = FMT.parseCsvText(resp.headerCsv || '');
+      const dataRows = FMT.parseCsvText(resp.rowCsv || '');
+      headerCols = hdrRows.find(looksHeader) || hdrRows[0] || null;
+      rowCols = dataRows[0] || null;
+    }
+
+    if (!rowCols || looksHeader(rowCols)) {
+      renderBlankSheetPlot(rowLabel, 'Header row — no profile data');
+      return { handled: true, plotted: false };
+    }
+
+    const parsed = FMT.parseSpreadsheetRow(headerCols, rowCols, currentFormatOpts());
+    if (!parsed.ok) {
+      renderBlankSheetPlot(rowLabel, 'No LFA profile data in this row');
+      return { handled: true, plotted: false };
+    }
+
+    originalPlottedSheet = { parsed, sourceLabel: rowLabel };
+    syncReanalyzeInputsFromConfig();
+    renderParsedSheetPlot(parsed, rowLabel, false);
+    if (!silent) {
+      playChime(true);
+      showToast(true, `Plotted ${rowLabel} (${parsed.captureId})`);
+    }
+    return { handled: true, plotted: true };
+  }
+
+  async function pullAndPlotSheetRow(opts) {
+    const silent = Boolean(opts && opts.silent);
+    const forceRefresh = Boolean(opts && opts.forceRefresh);
     elBtnPlotRow.disabled = true;
     const prevLbl = elBtnPlotRow.textContent;
-    elBtnPlotRow.textContent = 'Reading...';
+    if (!silent) elBtnPlotRow.textContent = '…';
     try {
-      let headerCols = null;
-      let rowCols = null;
-      let sourceLabel = 'Sheet Row';
       let sheetReason = null;
       let sheetError = null;
 
-      // Tier 1: Pull currently selected row directly from active Google Sheets tab (zero copy needed!)
+      // Tier 1: Pull currently selected row directly from Google Sheets (handles extra prepended columns!)
       if (isExt && chrome.runtime && chrome.runtime.sendMessage) {
         const resp = await new Promise((resolve) => {
           try {
-            chrome.runtime.sendMessage({ type: 'FIA_READ_ACTIVE_SHEET_ROW' }, (r) => {
+            chrome.runtime.sendMessage({ type: 'FIA_READ_ACTIVE_SHEET_ROW', forceRefresh }, (r) => {
               resolve(chrome.runtime.lastError ? null : r);
             });
           } catch (_) {
@@ -1020,69 +1079,42 @@
           }
         });
 
-        if (resp && resp.ok && (Array.isArray(resp.rowCols) || resp.rowCsv)) {
-          const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(cell || '').trim()));
-          if (Array.isArray(resp.rowCols)) {
-            headerCols = resp.headerCols || null;
-            rowCols = resp.rowCols;
-          } else {
-            const hdrRows = FMT.parseCsvText(resp.headerCsv || '');
-            const dataRows = FMT.parseCsvText(resp.rowCsv || '');
-            headerCols = hdrRows.find(looksHeader) || hdrRows[0] || null;
-            rowCols = dataRows[0] || null;
-          }
-          sourceLabel = `Row ${resp.rowNum}${resp.cellRef ? ' (' + resp.cellRef + ')' : ''}`;
-
-          if (rowCols && looksHeader(rowCols)) {
-            showToast(false, `Row ${resp.rowNum} is the header row — click a data row and press Plot Sheet Row.`);
-            return;
-          }
-        } else if (resp) {
-          sheetReason = resp.reason || null;
-          if (resp.error && resp.reason !== 'not_google_sheets' && resp.reason !== 'no_content_script') {
-            sheetError = resp.error;
-          }
+        const res = applySheetRowResponse(resp, { silent });
+        if (res.handled) return;
+        sheetReason = res.reason || null;
+        if (res.error && res.reason !== 'not_google_sheets' && res.reason !== 'no_content_script' && res.reason !== 'no_active_tab') {
+          sheetError = res.error;
         }
       }
 
-      // Tier 2: Universal clipboard fallback (works for Apple Numbers, Excel, or copied full row)
-      if (!rowCols && navigator.clipboard && navigator.clipboard.readText) {
+      if (silent) {
+        renderBlankSheetPlot('Sheet Row Plot', 'Select a data row in Google Sheets to inspect its profile.');
+        return;
+      }
+
+      // Tier 2: Clipboard fallback ONLY when explicitly refreshing outside Google Sheets (e.g., Excel/Numbers)
+      if (navigator.clipboard && navigator.clipboard.readText) {
         try {
           const clip = await navigator.clipboard.readText();
           const parsedClip = FMT.parseClipboardTableText(clip);
           if (parsedClip && parsedClip.rowCols && parsedClip.rowCols.length >= 10) {
-            headerCols = parsedClip.headerCols;
-            rowCols = parsedClip.rowCols;
-            sourceLabel = 'Clipboard Row';
-          } else if (parsedClip && parsedClip.rowCols && parsedClip.rowCols.length > 0 && parsedClip.rowCols.length < 10) {
-            sheetError = sheetReason === 'no_content_script'
-              ? 'Refresh your Google Sheets tab once for 1-click plotting (or click the row number before Cmd+C — only 1 cell was copied).'
-              : `Clipboard only has ${parsedClip.rowCols.length} cell(s). Click the row number before Cmd+C, or refresh Google Sheets for 1-click plotting.`;
+            const parsed = FMT.parseSpreadsheetRow(parsedClip.headerCols, parsedClip.rowCols, currentFormatOpts());
+            if (parsed.ok) {
+              originalPlottedSheet = { parsed, sourceLabel: 'Clipboard Row' };
+              syncReanalyzeInputsFromConfig();
+              renderParsedSheetPlot(parsed, 'Clipboard Row', false);
+              playChime(true);
+              showToast(true, `Plotted Clipboard Row (${parsed.captureId})`);
+              return;
+            }
           }
         } catch (_) {}
       }
 
-      if (!rowCols) {
-        playChime(false);
-        const fallbackHint = sheetReason === 'no_content_script'
-          ? 'Refresh your Google Sheets tab once for 1-click plotting (or click the row number + Cmd+C).'
-          : 'Click any cell in a data row in Google Sheets (or select a full row + Cmd+C in Numbers/Excel) and click Plot Sheet Row.';
-        showToast(false, sheetError || fallbackHint);
-        return;
+      renderBlankSheetPlot('Sheet Row Plot', sheetError || 'No LFA profile data found.');
+      if (sheetError || sheetReason) {
+        showToast(false, sheetError || 'Click any cell in a Google Sheets data row to auto-plot.');
       }
-
-      const parsed = FMT.parseSpreadsheetRow(headerCols, rowCols, currentFormatOpts());
-      if (!parsed.ok) {
-        playChime(false);
-        showToast(false, `${sourceLabel} (${rowCols.length} cols): ${parsed.error || 'no LFA profile data.'}`);
-        return;
-      }
-
-      originalPlottedSheet = { parsed, sourceLabel };
-      syncReanalyzeInputsFromConfig();
-      renderParsedSheetPlot(parsed, sourceLabel, false);
-      playChime(true);
-      showToast(true, `Plotted ${sourceLabel} (${parsed.captureId})`);
     } finally {
       elBtnPlotRow.disabled = false;
       elBtnPlotRow.textContent = prevLbl;
@@ -1090,16 +1122,17 @@
   }
 
   elBtnRemoteCapture.addEventListener('click', () => requestRemoteCapture(null));
-  elBtnPlotRow.addEventListener('click', () => pullAndPlotSheetRow());
-  elBtnCloseSheetPlot.addEventListener('click', () => { elSheetPlotCard.hidden = true; });
+  elBtnPlotRow.addEventListener('click', () => pullAndPlotSheetRow({ forceRefresh: true, silent: false }));
   elBtnSheetAsinh.addEventListener('click', () => {
     sheetPlotAsinh = !sheetPlotAsinh;
     elBtnSheetAsinh.textContent = sheetPlotAsinh ? 'Asinh' : 'Linear';
     if (lastPlottedSheet) {
       renderParsedSheetPlot(lastPlottedSheet.parsed, lastPlottedSheet.sourceLabel, lastPlottedSheet.parsed !== originalPlottedSheet?.parsed);
+    } else {
+      elSheetRowPlot.setOptions({ yMax: 150, asinh: sheetPlotAsinh, asinhCofactor: 5.0 });
     }
   });
-  for (const el of [elReAlsLambda, elReAlsLogP, elReLocalLambda, elRePeakSmooth, elReAdaptiveWin, elReGainPct, elRePeakWinMult, elReSubChord]) {
+  for (const el of [elReAlsLambda, elReAlsLogP, elReLocalLambda, elRePeakSmooth, elReAdaptiveWin, elReGainPct, elRePeakWinMult]) {
     el.addEventListener('change', runLiveSheetReanalyze);
   }
   elBtnResetReanalyze.addEventListener('click', () => {
@@ -1116,8 +1149,7 @@
       peak_smooth_mult: p.peak_smooth_mult,
       adaptive_peak_window: p.adaptive_peak_window,
       adaptive_auc_gain_thresh: p.adaptive_auc_gain_thresh,
-      peak_win_mult: p.peak_win_mult,
-      warrick_subtract_chord: p.warrick_subtract_chord
+      peak_win_mult: p.peak_win_mult
     });
     syncInputsFromState();
     saveSettings();
@@ -1388,7 +1420,6 @@
     if (Number.isFinite(gPct) && gPct > 0) c.adaptive_auc_gain_thresh = gPct / 100.0;
     const pkWin = parseFloat(elInPeakWinMult.value);
     if (Number.isFinite(pkWin) && pkWin >= 0.8) c.peak_win_mult = pkWin;
-    c.warrick_subtract_chord = elChkSubChord.checked;
 
     const devPct = parseFloat(elInLockDevPct.value);
     if (Number.isFinite(devPct) && devPct > 0) c.lock_max_ctrl_rel_dev = devPct / 100.0;
@@ -1405,7 +1436,7 @@
     elSelGuide, elSelConjugate, elInTestOffset, elInTestMinDist, elInBetaModeT,
     elInTestSigma, elInMagentaPenalty, elInMadMult,
     elSelLocalBg, elInAlsLambda, elInAlsLogP, elInLocalLambda, elInPeakSmooth,
-    elChkAdaptiveWin, elInAdaptiveGainPct, elInPeakWinMult, elChkSubChord,
+    elChkAdaptiveWin, elInAdaptiveGainPct, elInPeakWinMult,
     elSelRollingN, elSelEsd, elInLockDevPct, elInLockMaxCulled
   ]) {
     el.addEventListener('change', onLfaChange);
@@ -1425,8 +1456,11 @@
 
   if (isExt && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((msg) => {
-      if (msg && msg.type === 'FIA_CAPTURE_TRIGGER') {
+      if (!msg) return;
+      if (msg.type === 'FIA_CAPTURE_TRIGGER') {
         requestRemoteCapture(msg.tabId || null);
+      } else if (msg.type === 'FIA_SHEET_ROW_UPDATED' && msg.rowData) {
+        applySheetRowResponse(msg.rowData, { silent: true });
       }
     });
   }
@@ -1434,10 +1468,12 @@
   // Boot
   (async function boot() {
     renderVersionBadge();
+    renderBlankSheetPlot();
     const hadSaved = await loadSettings();
     await initPresets(hadSaved);
     syncInputsFromState();
     saveSettings();
+    pullAndPlotSheetRow({ silent: true, forceRefresh: false });
     await startNewPairingSession(false);
   })();
 })();

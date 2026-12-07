@@ -768,7 +768,13 @@
     let lastCrop = null;
 
     function updateMetrics(packet) {
-      if (!packet) return;
+      if (!packet) {
+        statusEl.textContent = 'Idle';
+        statusEl.className = 'fia-pill';
+        rollingEl.textContent = '—';
+        renderKpiCards(null, null, null);
+        return;
+      }
       const st = packet.status || {};
       const stateStr = (st.state || 'idle').toLowerCase();
       statusEl.textContent = st.ok ? stateStr.toUpperCase() : (st.codes?.[0] || stateStr.toUpperCase());

@@ -210,7 +210,6 @@
       adaptive_peak_window: true,
       adaptive_auc_gain_thresh: 0.055,
       peak_win_mult: 3.2,
-      warrick_subtract_chord: false,
       local_bg_mode: 'warrick',
       test_offset_mm: -5.0,
       test_min_dist_mm: 3.5,
@@ -314,7 +313,7 @@
       let bestWp = null;
       if (effW >= 5) {
         for (let st = 0; st + effW <= diffPad.length; st++) {
-          const wp = evalWindowAUC(diffPad, st, effW, p.warrick_subtract_chord, 1e-4);
+          const wp = evalWindowAUC(diffPad, st, effW, false, 1e-4);
           if (!wp) continue;
           const gp = padLo + wp.peakIndex;
           if (gp < sLoG || gp > sHiG) continue;
@@ -326,7 +325,7 @@
 
       if (bestWp) {
         const bi = clamp(bestWp.peakIndex - winLo, 0, lAls.baseline.length - 1);
-        const bgAtPk = lAls.baseline[bi] + (p.warrick_subtract_chord ? bestWp.chordAtPeak : 0);
+        const bgAtPk = lAls.baseline[bi];
         return {
           signal: Math.max(0, z3[bestWp.peakIndex] - bgAtPk),
           auc: bestWp.auc,

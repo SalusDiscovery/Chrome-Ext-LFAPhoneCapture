@@ -282,8 +282,69 @@ async function getGoogleSheetCursor(tabId) {
   });
 }
 
-async function fetchGoogleSheetRowViaServiceWorker(cursor) {
+// Short-lived TSV cache per Google Sheet tab so moving up/down rows plots instantaneously
+// without redundant network fetches; automatically cleared right after every capture insert!
+const sheetTsvCache = new Map();
+
+function buildRowResponseFromLines(lines, cursor) {
+  const { rowNum, cellRef } = cursor;
+  const looksHeader = (cols) => cols.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(c || '').trim()));
+  let headerCols = null;
+  let headerRowIdx = -1;
+  for (let i = 0; i < Math.min(25, lines.length); i++) {
+    const cols = lines[i].split('\t');
+    if (looksHeader(cols)) {
+      headerCols = cols;
+      headerRowIdx = i;
+      break;
+    }
+  }
+  if (!headerCols && lines.length > 0) headerCols = lines[0].split('\t');
+
+  const rowLine = lines[rowNum - 1];
+  if (rowLine === undefined || !rowLine.replace(/\t/g, '').trim()) {
+    return {
+      ok: false,
+      reason: 'empty_row',
+      rowNum,
+      cellRef,
+      error: `Row ${rowNum} is empty.`
+    };
+  }
+  const rowCols = rowLine.split('\t');
+  if (rowNum - 1 === headerRowIdx || looksHeader(rowCols)) {
+    return {
+      ok: false,
+      reason: 'header_row',
+      rowNum,
+      cellRef,
+      error: `Row ${rowNum} is the header row.`
+    };
+  }
+  return {
+    ok: true,
+    source: 'google_sheets_tsv',
+    rowNum,
+    cellRef,
+    headerCols,
+    rowCols
+  };
+}
+
+async function fetchGoogleSheetRowViaServiceWorker(cursor, opts) {
   const { baseUrl, gid, rowNum, cellRef } = cursor;
+  const forceRefresh = Boolean(opts && opts.forceRefresh);
+  const cacheKey = `${baseUrl}|${gid}`;
+  const now = Date.now();
+  const cached = sheetTsvCache.get(cacheKey);
+
+  if (!forceRefresh && cached) {
+    const age = now - cached.fetchedAt;
+    const withinRows = rowNum <= cached.lines.length;
+    if ((withinRows && age < 8000) || (!withinRows && age < 2500)) {
+      return buildRowResponseFromLines(cached.lines, cursor);
+    }
+  }
 
   // Primary: direct authenticated TSV export (service worker with host_permissions follows
   // Google's 307 redirect to googleusercontent.com cleanly with zero CORS or gviz type mangling!)
@@ -294,29 +355,8 @@ async function fetchGoogleSheetRowViaServiceWorker(cursor) {
       const text = await res.text();
       if (text && !/^\s*<!doctype html/i.test(text) && !/^\s*<html/i.test(text)) {
         const lines = text.split(/\r?\n/);
-        const rowLine = lines[rowNum - 1];
-        if (rowLine === undefined) {
-          return { ok: false, reason: 'empty_row', error: `Row ${rowNum} is empty in Google Sheets (wait 1 s after pasting if just added).` };
-        }
-        const rowCols = rowLine.split('\t');
-        const looksHeader = (cols) => cols.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(c || '').trim()));
-        let headerCols = null;
-        for (let i = 0; i < Math.min(5, lines.length); i++) {
-          const cols = lines[i].split('\t');
-          if (looksHeader(cols)) {
-            headerCols = cols;
-            break;
-          }
-        }
-        if (!headerCols && lines.length > 0) headerCols = lines[0].split('\t');
-        return {
-          ok: true,
-          source: 'google_sheets_tsv',
-          rowNum,
-          cellRef,
-          headerCols,
-          rowCols
-        };
+        sheetTsvCache.set(cacheKey, { fetchedAt: Date.now(), lines });
+        return buildRowResponseFromLines(lines, cursor);
       }
     }
   } catch (_) {}
@@ -329,11 +369,11 @@ async function fetchGoogleSheetRowViaServiceWorker(cursor) {
       fetch(`${base}&range=${rowNum}:${rowNum}`, { credentials: 'include', cache: 'no-store' })
     ]);
     if (!hdrRes.ok || !rowRes.ok) {
-      return { ok: false, reason: 'fetch_failed', error: `Google Sheets read returned HTTP ${rowRes.status}` };
+      return { ok: false, reason: 'fetch_failed', rowNum, cellRef, error: `Google Sheets read returned HTTP ${rowRes.status}` };
     }
     const [headerCsv, rowCsv] = await Promise.all([hdrRes.text(), rowRes.text()]);
     if (/^\s*<!doctype html/i.test(rowCsv) || /^\s*<html/i.test(rowCsv)) {
-      return { ok: false, reason: 'auth_html', error: 'Google Sheets session requires login or select full row + Cmd+C.' };
+      return { ok: false, reason: 'auth_html', rowNum, cellRef, error: 'Google Sheets session requires login or select full row + Cmd+C.' };
     }
     return {
       ok: true,
@@ -344,7 +384,7 @@ async function fetchGoogleSheetRowViaServiceWorker(cursor) {
       rowCsv
     };
   } catch (err) {
-    return { ok: false, reason: 'network_error', error: err.message || String(err) };
+    return { ok: false, reason: 'network_error', rowNum, cellRef, error: err.message || String(err) };
   }
 }
 
@@ -422,6 +462,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return;
   }
 
+  if (msg.type === 'FIA_SHEET_CURSOR_CHANGED' && msg.cursor && msg.cursor.ok) {
+    (async () => {
+      const rowData = await fetchGoogleSheetRowViaServiceWorker(msg.cursor, { forceRefresh: false });
+      forwardToSidePanel({
+        type: 'FIA_SHEET_ROW_UPDATED',
+        rowData
+      });
+    })();
+    sendResponse({ ok: true });
+    return;
+  }
+
   if (msg.type === 'FIA_READ_ACTIVE_SHEET_ROW') {
     (async () => {
       const tabId = await findTargetTab(msg.tabId || null, true);
@@ -434,7 +486,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse(cursor || { ok: false, reason: 'no_cursor' });
         return;
       }
-      const rowData = await fetchGoogleSheetRowViaServiceWorker(cursor);
+      const rowData = await fetchGoogleSheetRowViaServiceWorker(cursor, { forceRefresh: Boolean(msg.forceRefresh) });
       sendResponse(rowData);
     })();
     return true;
@@ -451,6 +503,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let insertRes = { inserted: false };
       if (wantSheets && msg.tsv) {
         insertRes = await runMainWorldAutoInsert(tabId, msg.tsv, msg.html || '', Boolean(msg.autoAdvance));
+        if (insertRes.inserted) {
+          sheetTsvCache.clear();
+        }
       }
       const toastText = insertRes.inserted
         ? `✓ Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} (also copied)`

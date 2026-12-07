@@ -42,29 +42,26 @@
       </div>
     </section>
 
-    <!-- 3. Primary Actions: Remote Capture + Plot Selected Sheet Row -->
+    <!-- 3. Primary Action: Remote Capture -->
     <section class="card capture-card">
       <div class="action-row">
         <button id="btnRemoteCapture" type="button" class="btn btn-capture" disabled>
           Remote Capture (<span id="btnHotkeyLabel">Shift+Space</span>)
         </button>
-        <button id="btnPlotRow" type="button" class="btn btn-plot" title="Pull the currently selected row from Google Sheets (or copied row from clipboard) and plot its profile">
-          Plot Sheet Row
-        </button>
       </div>
       <div id="toastBanner" class="toast-banner"></div>
     </section>
 
-    <!-- 3b. Sheet Row Plotter Card (appears when Plot Sheet Row is clicked) -->
-    <section id="sheetPlotCard" class="card sheet-plot-card" hidden>
+    <!-- 3b. Live Auto-Follow Sheet Row Plotter (follows selected row in Google Sheets automatically) -->
+    <section id="sheetPlotCard" class="card sheet-plot-card">
       <div class="sheet-plot-head">
         <div class="sheet-plot-title">
           <strong class="card-title" id="sheetPlotTitle">Sheet Row Plot</strong>
-          <span id="sheetPlotMeta" class="muted-xs"></span>
+          <span id="sheetPlotMeta" class="muted-xs">Select a data row in Google Sheets to inspect its profile.</span>
         </div>
         <div class="btn-group">
+          <button id="btnPlotRow" type="button" class="btn btn-sm" title="Refresh selected Google Sheets row (or plot copied row from clipboard)">↻</button>
           <button id="btnSheetAsinh" type="button" class="btn btn-sm" title="Toggle Linear / Asinh Y-axis scale">Linear</button>
-          <button id="btnCloseSheetPlot" type="button" class="btn btn-sm" title="Close plot">✕</button>
         </div>
       </div>
       <fia-lfa-capture id="sheetRowPlot" title="Spreadsheet Row Profile" height="210" y-max="150" asinh-cofactor="5"></fia-lfa-capture>
@@ -78,7 +75,6 @@
           <label class="re-field re-check"><span>Adaptive Window</span><input id="reAdaptiveWin" type="checkbox" checked /></label>
           <label class="re-field"><span>Knee Gain (%)</span><input id="reGainPct" type="number" min="0.5" max="25" step="0.5" value="5.5" /></label>
           <label class="re-field"><span>Fixed Win (×sw)</span><input id="rePeakWinMult" type="number" min="1.0" max="6.5" step="0.2" value="3.2" /></label>
-          <label class="re-field re-check"><span>Subtract Chord</span><input id="reSubChord" type="checkbox" /></label>
         </div>
         <div class="reanalyze-actions">
           <button id="btnApplyReanalyzeToPhone" type="button" class="btn btn-sm btn-plot">Apply to Phone</button>
@@ -309,10 +305,6 @@
           <span class="setting-lbl">Fixed shoulder window (×sw)</span>
           <input id="inPeakWinMult" class="num-input" type="number" min="1.0" max="6.5" step="0.2" value="3.2" />
         </div>
-        <label class="setting-row">
-          <span class="setting-lbl">Subtract endpoint chord</span>
-          <input id="chkSubChord" type="checkbox" />
-        </label>
       </div>
 
       <!-- Category 5: Rolling Filter & Lock Stability -->
