@@ -229,8 +229,11 @@
       if (msg.type === 'FIA_SHOW_TOAST') {
         showCornerToast(Boolean(msg.ok), msg.text || '');
       } else if (msg.type === 'FIA_WRITE_CLIPBOARD_AND_TOAST') {
-        if (document.hasFocus() || window.top === window) {
-          if (msg.tsv) writeClipboardInFocusedTab(msg.tsv, msg.html || '');
+        const canWrite = location.hostname === 'docs.google.com'
+          ? document.hasFocus()
+          : (document.hasFocus() || window.top === window);
+        if (canWrite && msg.tsv) {
+          writeClipboardInFocusedTab(msg.tsv, msg.html || '');
         }
         showCornerToast(Boolean(msg.ok), msg.text || '');
         sendResponse({ ok: true });

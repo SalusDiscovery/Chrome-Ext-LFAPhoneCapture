@@ -466,7 +466,8 @@
     toastTimer = setTimeout(() => elToast.classList.remove('show'), 3600);
   }
 
-  async function writeClipboardLocal(text, html) {
+  async function writeClipboardLocal(text, html, opts) {
+    const noFocusSteal = Boolean(opts && opts.noFocusSteal);
     const richHtml = html || (text && text.includes('\t') ? FMT.tsvToHtmlTable(text) : '');
     try {
       if (richHtml && navigator.clipboard && navigator.clipboard.write && typeof ClipboardItem !== 'undefined') {
@@ -483,6 +484,11 @@
         return true;
       }
     } catch (_) {}
+    // When Chrome is in the foreground with Google Sheets focused, calling ta.focus() inside
+    // the Side Panel steals window focus away from the Google Sheets tab and breaks ArrowDown!
+    if (noFocusSteal && !document.hasFocus()) {
+      return false;
+    }
     try {
       const ta = document.createElement('textarea');
       ta.value = text;
@@ -808,7 +814,8 @@
       : 'Captured';
     const toastMsg = `✓ Copied ${rowRes.captureId} (${shortStats}) — Press Cmd+V, ↓`;
 
-    await writeClipboardLocal(rowRes.tsv, rowRes.html);
+    // Run Google Sheets auto-insert FIRST before touching the Side Panel clipboard so we NEVER
+    // steal foreground Chrome focus away from the active Google Sheets tab mid-capture!
     let insertRes = { inserted: false };
     if (isExt) {
       insertRes = await new Promise((resolve) => {
@@ -829,6 +836,9 @@
       });
     }
     pendingRemoteTabId = null;
+
+    // Also mirror to OS clipboard without stealing foreground focus from Google Sheets
+    await writeClipboardLocal(rowRes.tsv, rowRes.html, { noFocusSteal: true });
 
     if (link) {
       link.send({

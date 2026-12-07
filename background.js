@@ -202,16 +202,14 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
 
     let nextCell = afterPasteCell || startCell;
     if (inserted && autoAdvance) {
-      // Explicitly re-focus docs-texteventtarget-iframe before ArrowDown so Windows Chrome
-      // delivers ArrowDown to the sheet grid rather than the formula bar!
-      try { if (iframe && iframe.focus) iframe.focus({ preventScroll: true }); } catch (_) {}
-      try { target.focus({ preventScroll: true }); } catch (_) {}
+      if (doc && doc.activeElement !== target) {
+        try { target.focus({ preventScroll: true }); } catch (_) {}
+      }
       fireKey(target, 'ArrowDown', 'ArrowDown', 40);
       await pause(120);
       nextCell = readNameBox() || nextCell;
 
       if (nextCell === afterPasteCell || (nextCell && nextCell.includes(':'))) {
-        try { if (iframe && iframe.focus) iframe.focus({ preventScroll: true }); } catch (_) {}
         try { target.focus({ preventScroll: true }); } catch (_) {}
         fireKey(target, 'ArrowDown', 'ArrowDown', 40);
         await pause(110);
@@ -439,15 +437,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         ? `✓ Inserted at ${insertRes.startCell || 'sheet'}${insertRes.nextCell && insertRes.nextCell !== insertRes.startCell ? ' → ' + insertRes.nextCell : ''} (also copied)`
         : (msg.text || '');
 
-      // When auto-insert succeeded, show toast ONLY so content-hotkey never steals focus
-      // out of Google Sheets' docs-texteventtarget-iframe with a clipboard fallback!
-      const shouldWriteInTab = (msg.type === 'FIA_CLIPBOARD_AND_TOAST_TO_TAB') && !insertRes.inserted;
+      // Always allow content-hotkey to mirror to clipboard via navigator.clipboard.write() ONLY
+      // when the tab itself has focus (zero focus theft; <textarea> fallback is disabled on Sheets).
       const payload = {
-        type: shouldWriteInTab ? 'FIA_WRITE_CLIPBOARD_AND_TOAST' : 'FIA_SHOW_TOAST',
+        type: msg.type === 'FIA_CLIPBOARD_AND_TOAST_TO_TAB' ? 'FIA_WRITE_CLIPBOARD_AND_TOAST' : 'FIA_SHOW_TOAST',
         ok: Boolean(msg.ok),
         text: toastText,
-        tsv: shouldWriteInTab ? (msg.tsv || '') : '',
-        html: shouldWriteInTab ? (msg.html || '') : ''
+        tsv: msg.tsv || '',
+        html: msg.html || ''
       };
       chrome.tabs.sendMessage(tabId, payload, { frameId: 0 }, () => {
         void chrome.runtime.lastError;
