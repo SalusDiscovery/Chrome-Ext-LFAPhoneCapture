@@ -45,10 +45,11 @@ EOF
 sync_target "${REPO_ROOT}/panel/vendor/fia"
 sync_target "${REPO_ROOT}/docs/vendor/fia"
 
-# Stamp fresh cache-buster query strings in docs/index.html so mobile browsers
-# never run stale cached WASM/JS from GitHub Pages (which defaults to max-age=600).
+# Stamp fresh cache-buster query strings on vendored FIA SDK lines in docs/index.html
+# (app JS/CSS cache-busters are stamped automatically by tag_version.yml on every tag,
+# avoiding merge conflicts between sync_fia_deps.sh and the version bot).
 if [[ -f "${REPO_ROOT}/docs/index.html" ]]; then
-  sed -E -i '' "s/\\?v=[a-f0-9]+/?v=${WASM_HASH}/g" "${REPO_ROOT}/docs/index.html"
+  sed -E -i '' "s|(vendor/fia/[^\"'?]+)\\?v=[a-f0-9]+|\\1?v=${WASM_HASH}|g" "${REPO_ROOT}/docs/index.html"
 fi
 
 # Keep docs/js/ copies of shared browser modules in sync for GitHub Pages (/docs root)

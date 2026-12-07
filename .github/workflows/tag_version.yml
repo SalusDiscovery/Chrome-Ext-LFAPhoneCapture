@@ -110,11 +110,11 @@ jobs:
           if os.path.isfile("docs/index.html"):
               with open("docs/index.html", "r", encoding="utf-8") as f:
                   html = f.read()
-              updated = re.sub(r'(version\.js)(\?v=[^"\']*)?', rf'\1?v={new_tag}', html)
+              updated = re.sub(r'((?:version|p2p-link|phone-app)\.js|phone\.css)(\?v=[^"\']*)?', rf'\1?v={new_tag}', html)
               if updated != html:
                   with open("docs/index.html", "w", encoding="utf-8") as f:
                       f.write(updated)
-                  print("Cache-busted version.js in docs/index.html")
+                  print("Cache-busted app assets in docs/index.html")
           PYEOF
 
           if git diff --quiet; then
