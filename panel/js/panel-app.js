@@ -124,7 +124,7 @@
   const elInPeakWinMult = $('inPeakWinMult');
   const elChkSubChord = $('chkSubChord');
   const elInLockDevPct = $('inLockDevPct');
-  const elChkLockZeroOutliers = $('chkLockZeroOutliers');
+  const elInLockMaxCulled = $('inLockMaxCulled');
 
   const elInPhoneUrl = $('inPhoneUrl');
   const elInSignalServer = $('inSignalServer');
@@ -182,7 +182,8 @@
       magenta_ratio_penalty: 2.0,
       min_peak_mad_mult: 3.5,
       lock_max_ctrl_rel_dev: 0.06,
-      lock_require_zero_outliers: true,
+      lock_max_culled_outliers: 2,
+      lock_require_zero_outliers: false,
       compute_auc: true
     }
   };
@@ -260,6 +261,10 @@
           if (state.lfaConfig.test_search_sigma_mm === 3.15) state.lfaConfig.test_search_sigma_mm = 1.0;
           if (state.lfaConfig.test_offset_mm === -5.5) state.lfaConfig.test_offset_mm = -5.0;
           if (state.lfaConfig.lock_max_ctrl_rel_dev === 0.03) state.lfaConfig.lock_max_ctrl_rel_dev = 0.06;
+          if (s.lfaConfig.lock_max_culled_outliers === undefined) {
+            state.lfaConfig.lock_max_culled_outliers = 2;
+            state.lfaConfig.lock_require_zero_outliers = false;
+          }
         }
       };
       try {
@@ -377,7 +382,7 @@
     elInPeakWinMult.value = String(c.peak_win_mult ?? 3.2);
     elChkSubChord.checked = Boolean(c.warrick_subtract_chord);
     elInLockDevPct.value = String(Math.round((c.lock_max_ctrl_rel_dev ?? 0.06) * 1000) / 10);
-    elChkLockZeroOutliers.checked = c.lock_require_zero_outliers !== false;
+    elInLockMaxCulled.value = String(c.lock_max_culled_outliers ?? 2);
 
     syncReanalyzeInputsFromConfig();
 
@@ -1118,7 +1123,11 @@
 
     const devPct = parseFloat(elInLockDevPct.value);
     if (Number.isFinite(devPct) && devPct > 0) c.lock_max_ctrl_rel_dev = devPct / 100.0;
-    c.lock_require_zero_outliers = elChkLockZeroOutliers.checked;
+    const maxCulled = parseInt(elInLockMaxCulled.value, 10);
+    if (Number.isFinite(maxCulled) && maxCulled >= 0) {
+      c.lock_max_culled_outliers = Math.min(7, maxCulled);
+      c.lock_require_zero_outliers = false;
+    }
 
     saveSettings();
     pushConfigToPhone();
@@ -1128,7 +1137,7 @@
     elInTestSigma, elInMagentaPenalty, elInMadMult,
     elSelLocalBg, elInAlsLambda, elInAlsLogP, elInLocalLambda, elInPeakSmooth,
     elChkAdaptiveWin, elInAdaptiveGainPct, elInPeakWinMult, elChkSubChord,
-    elSelRollingN, elSelEsd, elInLockDevPct, elChkLockZeroOutliers
+    elSelRollingN, elSelEsd, elInLockDevPct, elInLockMaxCulled
   ]) {
     el.addEventListener('change', onLfaChange);
   }

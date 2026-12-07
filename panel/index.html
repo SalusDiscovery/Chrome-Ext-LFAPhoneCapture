@@ -319,10 +319,10 @@
           <span class="setting-lbl">Lock max Control dev (%)</span>
           <input id="inLockDevPct" class="num-input" type="number" min="0.5" max="25" step="0.5" value="6.0" />
         </div>
-        <label class="setting-row">
-          <span class="setting-lbl">Lock requires 0 ESD outliers</span>
-          <input id="chkLockZeroOutliers" type="checkbox" checked />
-        </label>
+        <div class="setting-row">
+          <span class="setting-lbl">Lock max culled outliers</span>
+          <input id="inLockMaxCulled" class="num-input" type="number" min="0" max="7" step="1" value="2" />
+        </div>
       </div>
 
       <!-- Category 5: Connection & Session -->
