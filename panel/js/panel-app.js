@@ -41,7 +41,6 @@
   // Remote capture, sheet plotter & toast
   const elBtnRemoteCapture = $('btnRemoteCapture');
   const elBtnPlotRow = $('btnPlotRow');
-  const elBtnHotkeyLabel = $('btnHotkeyLabel');
   const elEmptyHotkeyLabel = $('emptyHotkeyLabel');
   const elToast = $('toastBanner');
 
@@ -516,13 +515,16 @@
   }
 
   function updateColCount() {
-    const cols = FMT.buildHeaderColumns(lastLivePacket, currentFormatOpts());
-    elColCountLabel.textContent = `${cols.length} cols (${state.pxTestSide}+1+${state.pxOtherSide} px)`;
+    const hdrCols = FMT.buildHeaderColumns(lastLivePacket, currentFormatOpts());
+    const pxTotal = state.pxTestSide + 1 + state.pxOtherSide;
+    elColCountLabel.textContent = `${hdrCols.length} hdr + ${pxTotal} px (${state.pxTestSide}+1+${state.pxOtherSide})`;
   }
 
   function updateHotkeyUI() {
     const lbl = HK.formatHotkeyLabel(state.hotkey);
-    elBtnHotkeyLabel.textContent = lbl;
+    if (elBtnRemoteCapture) {
+      elBtnRemoteCapture.title = `Trigger capture on paired phone (Shortcut: ${lbl})`;
+    }
     elEmptyHotkeyLabel.textContent = lbl;
     const preset = HK.PRESETS.find((p) => p.label === lbl);
     elHotkeyPreset.value = preset ? preset.id : 'custom';
@@ -1023,7 +1025,7 @@
       return { handled: false, plotted: false, reason, error: resp && resp.error };
     }
 
-    const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(cell || '').trim()));
+    const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker)$/i.test(String(cell || '').trim()));
     let headerCols = null;
     let rowCols = null;
     if (Array.isArray(resp.rowCols)) {

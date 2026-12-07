@@ -430,13 +430,10 @@
       );
     }
 
-    // 5. Vector Span Metadata (3 cols)
-    cols.push('Vec_Source', 'Px_Test_Side', 'Px_Other_Side');
-
-    // 6. Exact Raw Pixel Profile Columns (px_-pxTestSide .. px_0 .. px_+pxOtherSide)
-    for (let k = -pxTestSide; k <= pxOtherSide; k++) {
-      cols.push(k > 0 ? `px_+${k}` : `px_${k}`);
-    }
+    // 5. Vector Span Metadata + Vector Marker (4 cols — constant header row ends here!
+    //    Raw pixel data follows immediately to the right of '*' in each data row, so rows
+    //    can have different widths and plot reliably even with missing headers or prepended cols.)
+    cols.push('Vec_Source', 'Px_Test_Side', 'Px_Other_Side', 'Vector_Marker');
 
     return cols;
   }
@@ -529,10 +526,10 @@
       );
     }
 
-    // 5. Span metadata
-    cols.push(cleanCell(slice.sourceKey), String(slice.pxTestSide), String(slice.pxOtherSide));
+    // 5. Span metadata + '*' vector_marker denoting that raw pixel data immediately follows
+    cols.push(cleanCell(slice.sourceKey), String(slice.pxTestSide), String(slice.pxOtherSide), '*');
 
-    // 6. Exact raw pixel vector values
+    // 6. Exact raw pixel vector values (right of '*')
     for (let i = 0; i < slice.values.length; i++) {
       const v = slice.values[i];
       cols.push(v === null ? '' : v.toFixed(dec));
@@ -607,7 +604,7 @@
       ? trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0).map((l) => l.split('\t'))
       : parseCsvText(trimmed).filter((r) => r.some((c) => String(c).trim().length > 0));
     if (rows.length === 0) return null;
-    const looksLikeHeader = (r) => r.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(c).trim()));
+    const looksLikeHeader = (r) => r.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker)$/i.test(String(c).trim()));
     if (rows.length >= 2 && looksLikeHeader(rows[0])) {
       return { headerCols: rows[0], rowCols: rows[rows.length - 1] };
     }
@@ -619,26 +616,73 @@
 
   /**
    * Reconstruct a standard fia ResultPacket + binary Float32Array vectors directly from a
-   * spreadsheet row (with optional header row) so FiaPlot can plot it interactively!
+   * spreadsheet row (with optional or completely missing header row!) so FiaPlot can plot it.
+   *
+   * Supports BOTH:
+   *   1. New `Vector_Marker` (`*`) rows: locates `*` cell, reads pixel vector to the right
+   *      (using `Px_Test_Side` / Control index to set pixel 0) and searches left of `*` for
+   *      stats — 100% resilient to missing headers, prepended columns, and mixed row widths!
+   *   2. Legacy `px_<k>` header rows (full backward compatibility).
    */
   function parseSpreadsheetRow(headerCols, rowCols, fallbackOpts) {
     if (!Array.isArray(rowCols) || rowCols.length === 0) {
       return { ok: false, error: 'Empty row data.' };
     }
 
-    // Use provided headers if they actually contain LFA pixel columns; otherwise fall back to current layout
     const providedHeaders = (Array.isArray(headerCols) && headerCols.length > 0)
       ? headerCols.map((h) => String(h || '').trim())
       : null;
+
+    // Locate '*' vector_marker cell (must be followed by >= 4 numeric samples to its right)
+    let starIdx = -1;
+    for (let i = 0; i < rowCols.length; i++) {
+      if (String(rowCols[i] == null ? '' : rowCols[i]).trim() !== '*') continue;
+      let numRight = 0;
+      for (let j = i + 1; j < rowCols.length && numRight < 4; j++) {
+        const s = String(rowCols[j] == null ? '' : rowCols[j]).trim();
+        if (s !== '' && Number.isFinite(parseFloat(s))) numRight++;
+      }
+      if (numRight >= 4) {
+        starIdx = i;
+        break;
+      }
+    }
+
     const hasPxHeaders = Boolean(providedHeaders && providedHeaders.some((h) => /^px_[+-]?\d+$/.test(h)));
-    const headers = hasPxHeaders
-      ? providedHeaders
-      : buildHeaderColumns(null, fallbackOpts || {});
+    const hasStatHeaders = Boolean(providedHeaders && providedHeaders.some((h) => /^(T_Peak|C_Peak|CaptureID|Vector_Marker)$/i.test(h)));
 
     const idxMap = new Map();
-    for (let i = 0; i < headers.length; i++) {
-      if (headers[i]) idxMap.set(headers[i], i);
+    const canonHeaders = buildHeaderColumns(null, fallbackOpts || {});
+
+    if (starIdx >= 0) {
+      // Anchor canonical stat column positions relative to '*' (searching LEFT of '*'),
+      // so parsing succeeds even with ZERO headers AND arbitrary prepended condition columns!
+      const markerPosInCanon = canonHeaders.indexOf('Vector_Marker');
+      if (markerPosInCanon >= 0) {
+        const offset = starIdx - markerPosInCanon;
+        for (let i = 0; i < canonHeaders.length; i++) {
+          const colIdx = i + offset;
+          if (colIdx >= 0 && colIdx <= starIdx && canonHeaders[i]) {
+            idxMap.set(canonHeaders[i], colIdx);
+          }
+        }
+      }
+      // If a real header row is also present, let its exact names override (supports multi-line T_A/T_B!)
+      if (hasStatHeaders && providedHeaders) {
+        for (let i = 0; i < providedHeaders.length; i++) {
+          if (providedHeaders[i]) idxMap.set(providedHeaders[i], i);
+        }
+      }
+    } else {
+      const headers = hasPxHeaders ? providedHeaders : canonHeaders;
+      for (let i = 0; i < headers.length; i++) {
+        if (headers[i]) idxMap.set(headers[i], i);
+      }
     }
+
+    const activeHeaders = (hasStatHeaders || hasPxHeaders) && providedHeaders
+      ? providedHeaders
+      : Array.from(idxMap.keys());
 
     const getStr = (...names) => {
       for (const n of names) {
@@ -658,24 +702,62 @@
       return Number.isFinite(v) ? v : NaN;
     };
 
-    // Collect all px_<k> columns sorted by integer pixel offset k
+    // Collect pixel profile samples `{ k, val }` where k = 0 is the Control line peak!
     const pxEntries = [];
-    for (let i = 0; i < headers.length && i < rowCols.length; i++) {
-      const m = /^px_([+-]?\d+)$/.exec(headers[i]);
-      if (!m) continue;
-      const k = parseInt(m[1], 10);
-      const rawV = String(rowCols[i] == null ? '' : rowCols[i]).trim();
-      if (rawV === '') continue;
-      const val = parseFloat(rawV);
-      if (Number.isFinite(val)) {
-        pxEntries.push({ k, val });
+    if (starIdx >= 0) {
+      // Vector sits strictly to the RIGHT of '*' (`j = 0, 1, 2, ...` from `starIdx + 1`)
+      const rawVec = [];
+      let lastNonEmpty = -1;
+      for (let i = starIdx + 1; i < rowCols.length; i++) {
+        const rawV = String(rowCols[i] == null ? '' : rowCols[i]).trim();
+        const v = rawV === '' ? NaN : parseFloat(rawV);
+        rawVec.push(Number.isFinite(v) ? v : null);
+        if (Number.isFinite(v)) lastNonEmpty = rawVec.length - 1;
+      }
+      if (lastNonEmpty >= 0) rawVec.length = lastNonEmpty + 1;
+
+      const pxTestCol = getNum('Px_Test_Side');
+      let zeroIdx = Number.isFinite(pxTestCol) && pxTestCol >= 0 && pxTestCol < rawVec.length
+        ? Math.round(pxTestCol)
+        : -1;
+      if (zeroIdx < 0) {
+        // Fallback if Px_Test_Side is absent: locate Control peak near the right half (or global max)
+        let bestIdx = 0;
+        let bestVal = -Infinity;
+        const startScan = Math.floor(rawVec.length * 0.45);
+        for (let j = startScan; j < rawVec.length; j++) {
+          if (rawVec[j] !== null && rawVec[j] > bestVal) {
+            bestVal = rawVec[j];
+            bestIdx = j;
+          }
+        }
+        zeroIdx = bestIdx;
+      }
+
+      for (let j = 0; j < rawVec.length; j++) {
+        if (rawVec[j] !== null) {
+          pxEntries.push({ k: j - zeroIdx, val: rawVec[j] });
+        }
+      }
+    } else if (hasPxHeaders && providedHeaders) {
+      // Legacy `px_<k>` header-based extraction
+      for (let i = 0; i < providedHeaders.length && i < rowCols.length; i++) {
+        const m = /^px_([+-]?\d+)$/.exec(providedHeaders[i]);
+        if (!m) continue;
+        const k = parseInt(m[1], 10);
+        const rawV = String(rowCols[i] == null ? '' : rowCols[i]).trim();
+        if (rawV === '') continue;
+        const val = parseFloat(rawV);
+        if (Number.isFinite(val)) {
+          pxEntries.push({ k, val });
+        }
       }
     }
 
     if (pxEntries.length < 4) {
       return {
         ok: false,
-        error: 'Selected row does not contain LFA pixel profile columns (px_-N .. px_0 .. px_+M).'
+        error: 'Selected row does not contain LFA pixel profile data (no "*" vector_marker or px_* columns).'
       };
     }
 
@@ -683,12 +765,12 @@
     const n = pxEntries.length;
 
     // Determine exact pixel/mm scale for feature coordinates (featPpm) vs px_* vector grid (vecPpm).
-    // New rows use canonical vecPpm (24 px/mm) for BOTH *_px columns and px_* indices.
+    // New rows use canonical vecPpm (24 px/mm) for BOTH *_px columns and vector indices.
     // Legacy rows stored camera pose.px_per_mm in *_px while px_* was sampled at 24.0 px/mm;
     // detect and auto-correct that scale ratio so BOTH legacy and new rows align pixel-for-pixel!
     const scaleCol = getNum('Scale_px_mm');
     const firstLineId = (() => {
-      for (const h of headers) {
+      for (const h of activeHeaders) {
         const m = /^(T_[A-Za-z0-9]+)_Peak_px$/.exec(h);
         if (m) return m[1];
       }
@@ -751,7 +833,7 @@
 
     // Discover test line IDs from headers (e.g. T_A_Peak_px, T_B_Peak_px, or fallback ['T_A'])
     const lineIdSet = [];
-    for (const h of headers) {
+    for (const h of activeHeaders) {
       const m = /^(T_[A-Za-z0-9]+)_Peak_px$/.exec(h);
       if (m && !lineIdSet.includes(m[1])) lineIdSet.push(m[1]);
     }

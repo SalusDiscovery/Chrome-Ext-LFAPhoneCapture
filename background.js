@@ -288,7 +288,7 @@ const sheetTsvCache = new Map();
 
 function buildRowResponseFromLines(lines, cursor) {
   const { rowNum, cellRef } = cursor;
-  const looksHeader = (cols) => cols.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID)$/i.test(String(c || '').trim()));
+  const looksHeader = (cols) => cols.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker)$/i.test(String(c || '').trim()));
   let headerCols = null;
   let headerRowIdx = -1;
   for (let i = 0; i < Math.min(25, lines.length); i++) {
@@ -299,7 +299,6 @@ function buildRowResponseFromLines(lines, cursor) {
       break;
     }
   }
-  if (!headerCols && lines.length > 0) headerCols = lines[0].split('\t');
 
   const rowLine = lines[rowNum - 1];
   if (rowLine === undefined || !rowLine.replace(/\t/g, '').trim()) {

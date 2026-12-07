@@ -173,17 +173,29 @@ const HK = require('../shared/js/hotkey-util.js');
   const opts = { pxTestSide: 160, pxOtherSide: 50, vectorSource: 'smooth', seqNum: 1 };
   const headers = FMT.buildHeaderColumns(received.packet, opts);
   const row = FMT.formatRowTsv(received.packet, pcVecs, opts);
-  assert.equal(headers.length, row.cols.length);
+  const markerIdx = headers.indexOf('Vector_Marker');
+  assert.equal(markerIdx, headers.length - 1, 'Constant header row must end at Vector_Marker');
+  assert.equal(row.cols[markerIdx], '*', 'Vector_Marker cell must be "*"');
+  assert.equal(row.cols.length, headers.length + opts.pxTestSide + 1 + opts.pxOtherSide);
   assert.deepEqual(headers.slice(0, 6), ['T_Peak', 'C_Peak', 'TC_Peak', 'T_AUC', 'C_AUC', 'TC_AUC']);
-  assert.ok(parseFloat(row.cols[headers.indexOf('px_0')]) > 80, 'PC px_0 must land directly on Control peak');
+  assert.ok(parseFloat(row.cols[markerIdx + 1 + opts.pxTestSide]) > 80, 'Control pixel 0 (after *) must land directly on Control peak');
   assert.ok(parseFloat(row.cols[headers.indexOf('T_Peak')]) > 50, 'PC T_Peak must preserve strong test signal');
 
-  // Round-trip test: parseSpreadsheetRow reconstructs full plot packet + vectors from exported sheet CSV/TSV!
+  // Round-trip test 1: with header row
   const parsedWithHdr = FMT.parseSpreadsheetRow(headers, row.cols);
   assert.equal(parsedWithHdr.ok, true, 'parseSpreadsheetRow must succeed on exported row');
   assert.ok(parsedWithHdr.pxCount > 100, `Expected >100 parsed pixels, got ${parsedWithHdr.pxCount}`);
   assert.ok(Math.abs(parsedWithHdr.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
   assert.ok(Math.abs(parsedWithHdr.packet.data.lines[0].signal - received.packet.data.lines[0].signal) < 0.2);
+
+  // Round-trip test 2: COMPLETELY HEADERLESS + 4 prepended experimental-condition columns + different width!
+  const wideRow = FMT.formatRowTsv(received.packet, pcVecs, { pxTestSide: 190, pxOtherSide: 65, vectorSource: 'smooth', seqNum: 2 });
+  const prefixedNoHdrRow = ['Sample-42', '25 ng/mL', 'PBS-T', 'Rep 3', ...wideRow.cols];
+  const parsedNoHdr = FMT.parseSpreadsheetRow(null, prefixedNoHdrRow);
+  assert.equal(parsedNoHdr.ok, true, 'parseSpreadsheetRow must succeed with NO header and prepended columns');
+  assert.ok(Math.abs(parsedNoHdr.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
+  assert.ok(Math.abs(parsedNoHdr.packet.data.lines[0].signal - received.packet.data.lines[0].signal) < 0.2);
+  assert.ok(parsedNoHdr.captureId.endsWith('-0002'), `Expected captureId ending -0002, got ${parsedNoHdr.captureId}`);
 
   // Verify T_A shoulder bounds strictly bracket the actual curve peak in x_mm!
   {

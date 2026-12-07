@@ -42,11 +42,14 @@
       </div>
     </section>
 
-    <!-- 3. Primary Action: Remote Capture -->
+    <!-- 3. Primary Actions: Remote Capture + Copy Header -->
     <section class="card capture-card">
       <div class="action-row">
-        <button id="btnRemoteCapture" type="button" class="btn btn-capture" disabled>
-          Remote Capture (<span id="btnHotkeyLabel">Shift+Space</span>)
+        <button id="btnRemoteCapture" type="button" class="btn btn-capture" title="Trigger capture on paired phone (Shortcut: Shift+Space)" disabled>
+          Remote Capture
+        </button>
+        <button id="btnCopyHeader" type="button" class="btn btn-plot" title="Copy the constant header row (ending at Vector_Marker) to paste into Row 1">
+          Copy Header
         </button>
       </div>
       <div id="toastBanner" class="toast-banner"></div>
@@ -120,7 +123,6 @@
 
       <div class="copied-actions">
         <button id="btnRecopyLast" type="button" class="btn btn-sm" disabled>Re-Copy Row</button>
-        <button id="btnCopyHeader" type="button" class="btn btn-sm" title="Copy Row 1 column headers">Copy Header</button>
         <button id="btnCopyAll" type="button" class="btn btn-sm" disabled>Copy All (<span id="historyCount">0</span>)</button>
       </div>
     </section>
