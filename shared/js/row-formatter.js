@@ -237,44 +237,63 @@
       return {
         ok: false,
         geom: null,
-        pxTestSide,
-        pxOtherSide,
+        pxTestSide: 0,
+        pxOtherSide: 0,
+        maxPxTestSide: pxTestSide,
+        maxPxOtherSide: pxOtherSide,
         sourceKey,
-        values: new Array(pxTestSide + pxOtherSide + 1).fill(null),
-        emptyTestCount: pxTestSide,
-        emptyOtherCount: pxOtherSide
+        values: [],
+        emptyTestCount: 0,
+        emptyOtherCount: 0
       };
     }
 
     const arr = vecObj[sourceKey] || vecObj.smooth || vecObj.sig_rel || vecObj.raw;
     const geom = resolveControlGeometry(packet, vecObj);
     const total = pxTestSide + pxOtherSide + 1;
-    const values = new Array(total);
-    let emptyTestCount = 0;
-    let emptyOtherCount = 0;
+    const rawValues = new Array(total);
+    let firstValid = -1;
+    let lastValid = -1;
 
     for (let i = 0; i < total; i++) {
       const k = i - pxTestSide; // -pxTestSide .. 0 .. +pxOtherSide
       // Negative k moves toward Test side (testStep), positive k moves away (-testStep)
       const rawIdx = geom.idxC + (-k) * geom.testStep;
       if (arr && rawIdx >= 0 && rawIdx < arr.length && Number.isFinite(arr[rawIdx])) {
-        values[i] = arr[rawIdx];
+        rawValues[i] = arr[rawIdx];
+        if (firstValid < 0) firstValid = i;
+        lastValid = i;
       } else {
-        values[i] = null;
-        if (k < 0) emptyTestCount++;
-        else if (k > 0) emptyOtherCount++;
+        rawValues[i] = null;
       }
     }
 
+    // Trim ALL leading & trailing missing samples so pixel data begins IMMEDIATELY after '*'
+    // (zero blank cells!) while Px_Test_Side records the exact 0-based index of Control px_0.
+    let values;
+    let actualTestPx;
+    let actualOtherPx;
+    if (firstValid >= 0 && lastValid >= firstValid) {
+      values = rawValues.slice(firstValid, lastValid + 1);
+      actualTestPx = Math.max(0, Math.min(values.length - 1, pxTestSide - firstValid));
+      actualOtherPx = Math.max(0, values.length - 1 - actualTestPx);
+    } else {
+      values = [];
+      actualTestPx = 0;
+      actualOtherPx = 0;
+    }
+
     return {
-      ok: true,
+      ok: values.length > 0,
       geom,
-      pxTestSide,
-      pxOtherSide,
+      pxTestSide: actualTestPx,
+      pxOtherSide: actualOtherPx,
+      maxPxTestSide: pxTestSide,
+      maxPxOtherSide: pxOtherSide,
       sourceKey,
       values,
-      emptyTestCount,
-      emptyOtherCount
+      emptyTestCount: 0,
+      emptyOtherCount: 0
     };
   }
 
@@ -345,15 +364,11 @@
     const otherOverPadded = emptyOtherPx > 20 && (emptyOtherPx / Math.max(1, pxOtherSide)) > 0.35;
 
     if (testClipped || testClippedAtEdge) {
-      reasons.push(`Test side (${pxTestSide} px) clips the Test peak/shoulder corridor (needs ≥ ${reqTestPx} px at ${geom.ppm.toFixed(1)} px/mm).`);
-    } else if (testOverPadded) {
-      reasons.push(`Test side (${pxTestSide} px) extends ${emptyTestPx} px past the visible strip (${geom.availTestPx} px available), leaving empty cells.`);
+      reasons.push(`Max test-side span (${pxTestSide} px) clips the Test peak/shoulder corridor (needs ≥ ${reqTestPx} px at ${geom.ppm.toFixed(1)} px/mm).`);
     }
 
     if (otherClipped) {
-      reasons.push(`Opposite side (${pxOtherSide} px) is tight for the Control outer shoulder (needs ≥ ${reqOtherPx} px).`);
-    } else if (otherOverPadded) {
-      reasons.push(`Opposite side (${pxOtherSide} px) extends ${emptyOtherPx} px past the visible strip (${geom.availOtherPx} px available).`);
+      reasons.push(`Max opposite-side span (${pxOtherSide} px) is tight for the Control outer shoulder (needs ≥ ${reqOtherPx} px).`);
     }
 
     return {
@@ -430,10 +445,10 @@
       );
     }
 
-    // 5. Vector Span Metadata + Vector Marker (4 cols — constant header row ends here!
-    //    Raw pixel data follows immediately to the right of '*' in each data row, so rows
-    //    can have different widths and plot reliably even with missing headers or prepended cols.)
-    cols.push('Vec_Source', 'Px_Test_Side', 'Px_Other_Side', 'Vector_Marker');
+    // 5. Vector Span Metadata + Vector Marker + Single-Cell Profile Vector (5 cols — fixed 32 cols total!
+    //    Header and every data row have the EXACT same column count so R's read.table()/read.clipboard()
+    //    and data.table::fread() import cleanly even when individual strips have different pixel lengths.)
+    cols.push('Vec_Source', 'Px_Test_Side', 'Px_Other_Side', 'Vector_Marker', 'Profile_Vector');
 
     return cols;
   }
@@ -526,14 +541,20 @@
       );
     }
 
-    // 5. Span metadata + '*' vector_marker denoting that raw pixel data immediately follows
-    cols.push(cleanCell(slice.sourceKey), String(slice.pxTestSide), String(slice.pxOtherSide), '*');
-
-    // 6. Exact raw pixel vector values (right of '*')
+    // 5. Span metadata + '*' vector_marker + single-cell bracketed comma vector `[v0,v1,...]`
+    //    - Valid JSON numeric array syntax (`[-0.12,0.05,181.30]`), auto-quoted by CSV exporters
+    //    - Bracketed `[...]` prevents Excel/Google Sheets from parsing a leading negative pixel as a formula
+    //      or `1,234` as a thousands-separated number, and gives R's read.clipboard() a zero-false-positive signature
+    //    - Zero blank padding: first value is the first valid pixel; Px_Test_Side is the exact 0-based index of Control px_0
+    const vecParts = [];
     for (let i = 0; i < slice.values.length; i++) {
       const v = slice.values[i];
-      cols.push(v === null ? '' : v.toFixed(dec));
+      if (v !== null && Number.isFinite(v)) {
+        vecParts.push(v.toFixed(dec));
+      }
     }
+    const packedVector = vecParts.length > 0 ? `[${vecParts.join(',')}]` : '[]';
+    cols.push(cleanCell(slice.sourceKey), String(slice.pxTestSide), String(slice.pxOtherSide), '*', packedVector);
 
     return {
       cols,
@@ -604,7 +625,7 @@
       ? trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0).map((l) => l.split('\t'))
       : parseCsvText(trimmed).filter((r) => r.some((c) => String(c).trim().length > 0));
     if (rows.length === 0) return null;
-    const looksLikeHeader = (r) => r.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker)$/i.test(String(c).trim()));
+    const looksLikeHeader = (r) => r.some((c) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker|Profile_Vector)$/i.test(String(c).trim()));
     if (rows.length >= 2 && looksLikeHeader(rows[0])) {
       return { headerCols: rows[0], rowCols: rows[rows.length - 1] };
     }
@@ -615,14 +636,37 @@
   }
 
   /**
+   * Parse a single-cell packed numeric vector such as "[0.12;0.45;1.80]" or "0.12;0.45;1.80"
+   * (also tolerates comma/space separators). Returns array of finite numbers or null if < 4 values.
+   */
+  function parsePackedVectorCell(cellVal) {
+    let s = String(cellVal == null ? '' : cellVal).trim();
+    if (!s) return null;
+    if ((s.startsWith('[') && s.endsWith(']')) || (s.startsWith('(') && s.endsWith(')'))) {
+      s = s.slice(1, -1).trim();
+    }
+    if (!s || !/[;,\s]/.test(s)) return null;
+    const parts = s.split(/[;,\s]+/);
+    const out = [];
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i].trim();
+      if (!p) continue;
+      const v = parseFloat(p);
+      if (!Number.isFinite(v)) return null;
+      out.push(v);
+    }
+    return out.length >= 4 ? out : null;
+  }
+
+  /**
    * Reconstruct a standard fia ResultPacket + binary Float32Array vectors directly from a
    * spreadsheet row (with optional or completely missing header row!) so FiaPlot can plot it.
    *
-   * Supports BOTH:
-   *   1. New `Vector_Marker` (`*`) rows: locates `*` cell, reads pixel vector to the right
-   *      (using `Px_Test_Side` / Control index to set pixel 0) and searches left of `*` for
-   *      stats — 100% resilient to missing headers, prepended columns, and mixed row widths!
-   *   2. Legacy `px_<k>` header rows (full backward compatibility).
+   * Supports ALL THREE formats:
+   *   1. Single-cell packed `Profile_Vector` (`[v0;v1;...]`) immediately to the right of `*`
+   *      (`Vector_Marker`) — fixed 32 columns, zero blank padding, R read.table/data.table ready!
+   *   2. Multi-column `*` rows (pixels spread across cells to the right of `*`).
+   *   3. Legacy `px_<k>` header rows (full backward compatibility).
    */
   function parseSpreadsheetRow(headerCols, rowCols, fallbackOpts) {
     if (!Array.isArray(rowCols) || rowCols.length === 0) {
@@ -633,10 +677,20 @@
       ? headerCols.map((h) => String(h || '').trim())
       : null;
 
-    // Locate '*' vector_marker cell (must be followed by >= 4 numeric samples to its right)
+    // Locate '*' vector_marker cell followed by either a single-cell packed vector (>= 4 nums)
+    // OR >= 4 numeric cells spread across columns to its right.
     let starIdx = -1;
+    let packedAfterStar = null;
     for (let i = 0; i < rowCols.length; i++) {
       if (String(rowCols[i] == null ? '' : rowCols[i]).trim() !== '*') continue;
+      if (i + 1 < rowCols.length) {
+        const packed = parsePackedVectorCell(rowCols[i + 1]);
+        if (packed && packed.length >= 4) {
+          starIdx = i;
+          packedAfterStar = packed;
+          break;
+        }
+      }
       let numRight = 0;
       for (let j = i + 1; j < rowCols.length && numRight < 4; j++) {
         const s = String(rowCols[j] == null ? '' : rowCols[j]).trim();
@@ -649,7 +703,7 @@
     }
 
     const hasPxHeaders = Boolean(providedHeaders && providedHeaders.some((h) => /^px_[+-]?\d+$/.test(h)));
-    const hasStatHeaders = Boolean(providedHeaders && providedHeaders.some((h) => /^(T_Peak|C_Peak|CaptureID|Vector_Marker)$/i.test(h)));
+    const hasStatHeaders = Boolean(providedHeaders && providedHeaders.some((h) => /^(T_Peak|C_Peak|CaptureID|Vector_Marker|Profile_Vector)$/i.test(h)));
 
     const idxMap = new Map();
     const canonHeaders = buildHeaderColumns(null, fallbackOpts || {});
@@ -667,10 +721,21 @@
           }
         }
       }
-      // If a real header row is also present, let its exact names override (supports multi-line T_A/T_B!)
+      // If a real header row is also present, let its exact names override (supports multi-line T_A/T_B!),
+      // shifting by (starIdx - hdrMarkerIdx) when headers and data have different left offsets.
       if (hasStatHeaders && providedHeaders) {
-        for (let i = 0; i < providedHeaders.length; i++) {
-          if (providedHeaders[i]) idxMap.set(providedHeaders[i], i);
+        const hdrMarkerIdx = providedHeaders.indexOf('Vector_Marker');
+        const hdrShift = hdrMarkerIdx >= 0 ? (starIdx - hdrMarkerIdx) : 0;
+        const capHdrIdx = providedHeaders.indexOf('CaptureID');
+        const canonCapIdx = idxMap.get('CaptureID');
+        const headersAligned = hdrMarkerIdx >= 0 || (capHdrIdx >= 0 && capHdrIdx === canonCapIdx);
+        if (headersAligned) {
+          for (let i = 0; i < providedHeaders.length; i++) {
+            const mappedCol = i + hdrShift;
+            if (providedHeaders[i] && mappedCol >= 0 && mappedCol <= starIdx) {
+              idxMap.set(providedHeaders[i], mappedCol);
+            }
+          }
         }
       }
     } else {
@@ -705,35 +770,58 @@
     // Collect pixel profile samples `{ k, val }` where k = 0 is the Control line peak!
     const pxEntries = [];
     if (starIdx >= 0) {
-      // Vector sits strictly to the RIGHT of '*' (`j = 0, 1, 2, ...` from `starIdx + 1`)
-      const rawVec = [];
-      let lastNonEmpty = -1;
-      for (let i = starIdx + 1; i < rowCols.length; i++) {
-        const rawV = String(rowCols[i] == null ? '' : rowCols[i]).trim();
-        const v = rawV === '' ? NaN : parseFloat(rawV);
-        rawVec.push(Number.isFinite(v) ? v : null);
-        if (Number.isFinite(v)) lastNonEmpty = rawVec.length - 1;
+      // Vector sits strictly to the RIGHT of '*':
+      //   - New format: single-cell packed `[v0;v1;...]` at `starIdx + 1`
+      //   - Previous format: multi-column numbers across `starIdx + 1 .. end`
+      let rawVec;
+      if (packedAfterStar) {
+        rawVec = packedAfterStar;
+      } else {
+        rawVec = [];
+        let lastNonEmpty = -1;
+        for (let i = starIdx + 1; i < rowCols.length; i++) {
+          const rawV = String(rowCols[i] == null ? '' : rowCols[i]).trim();
+          const v = rawV === '' ? NaN : parseFloat(rawV);
+          rawVec.push(Number.isFinite(v) ? v : null);
+          if (Number.isFinite(v)) lastNonEmpty = rawVec.length - 1;
+        }
+        if (lastNonEmpty >= 0) rawVec.length = lastNonEmpty + 1;
       }
-      if (lastNonEmpty >= 0) rawVec.length = lastNonEmpty + 1;
 
       const pxTestCol = getNum('Px_Test_Side');
-      let zeroIdx = Number.isFinite(pxTestCol) && pxTestCol >= 0 && pxTestCol < rawVec.length
+      const reportedCSig = getNum('C_Peak');
+      let zeroIdx = Number.isFinite(pxTestCol) && pxTestCol >= 0 && Math.round(pxTestCol) < rawVec.length
         ? Math.round(pxTestCol)
         : -1;
-      if (zeroIdx < 0) {
-        // Fallback if Px_Test_Side is absent: locate Control peak near the right half (or global max)
-        let bestIdx = 0;
-        let bestVal = -Infinity;
-        const startScan = Math.floor(rawVec.length * 0.45);
+
+      // Cross-check zeroIdx: if Px_Test_Side is missing, lands on a blank cell, or clearly misses
+      // the reported Control peak (e.g., if leading blanks were manually deleted), locate Control peak!
+      const zeroVal = (zeroIdx >= 0 && zeroIdx < rawVec.length) ? rawVec[zeroIdx] : null;
+      const zeroMismatch = zeroVal === null ||
+        (Number.isFinite(reportedCSig) && reportedCSig > 15 && zeroVal < reportedCSig * 0.35);
+      if (zeroIdx < 0 || zeroMismatch) {
+        let bestIdx = -1;
+        let bestScore = -Infinity;
+        // Prefer matching reported C_Peak in the right half of non-null samples; else global max
+        let firstNonNull = 0;
+        while (firstNonNull < rawVec.length && rawVec[firstNonNull] === null) firstNonNull++;
+        const spanLen = Math.max(1, rawVec.length - firstNonNull);
+        const startScan = firstNonNull + Math.floor(spanLen * 0.35);
         for (let j = startScan; j < rawVec.length; j++) {
-          if (rawVec[j] !== null && rawVec[j] > bestVal) {
-            bestVal = rawVec[j];
+          const v = rawVec[j];
+          if (v === null) continue;
+          const score = (Number.isFinite(reportedCSig) && reportedCSig > 15)
+            ? -Math.abs(v - reportedCSig)
+            : v;
+          if (score > bestScore) {
+            bestScore = score;
             bestIdx = j;
           }
         }
-        zeroIdx = bestIdx;
+        if (bestIdx >= 0) zeroIdx = bestIdx;
       }
 
+      if (zeroIdx < 0) zeroIdx = 0;
       for (let j = 0; j < rawVec.length; j++) {
         if (rawVec[j] !== null) {
           pxEntries.push({ k: j - zeroIdx, val: rawVec[j] });
@@ -938,14 +1026,24 @@
 
   function rowsToHtmlTable(rows2D, htmlOpts) {
     const sparkIdx = (htmlOpts && Number.isInteger(htmlOpts.sparkColIdx)) ? htmlOpts.sparkColIdx : -1;
-    const trs = rows2D.map((cols) =>
-      `<tr>${cols.map((c, idx) => {
+    // Pad ragged multi-row tables (e.g., 31-col header + wider data rows in Copy All) to maxCols
+    // so Google Sheets never truncates wider rows to Row 1's column count.
+    let maxCols = 0;
+    for (let r = 0; r < rows2D.length; r++) {
+      if (rows2D[r].length > maxCols) maxCols = rows2D[r].length;
+    }
+    const trs = rows2D.map((cols) => {
+      const cells = [];
+      for (let idx = 0; idx < maxCols; idx++) {
+        const c = idx < cols.length ? cols[idx] : '';
         if (idx === sparkIdx && c) {
-          return `<td style="font-family:monospace;color:#0284c7;letter-spacing:-1px;white-space:nowrap;">${escHtml(c)}</td>`;
+          cells.push(`<td style="font-family:monospace;color:#0284c7;letter-spacing:-1px;white-space:nowrap;">${escHtml(c)}</td>`);
+        } else {
+          cells.push(`<td>${escHtml(c)}</td>`);
         }
-        return `<td>${escHtml(c)}</td>`;
-      }).join('')}</tr>`
-    ).join('');
+      }
+      return `<tr>${cells.join('')}</tr>`;
+    }).join('');
     return `<meta charset="utf-8"><table><tbody>${trs}</tbody></table>`;
   }
 
@@ -975,6 +1073,7 @@
     buildSheetsSparklineFormula,
     buildSheetsRowSparklineFormula,
     parseCsvText,
+    parsePackedVectorCell,
     parseClipboardTableText,
     parseSpreadsheetRow,
     resolveControlGeometry,

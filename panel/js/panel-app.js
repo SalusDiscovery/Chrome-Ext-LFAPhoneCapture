@@ -517,7 +517,7 @@
   function updateColCount() {
     const hdrCols = FMT.buildHeaderColumns(lastLivePacket, currentFormatOpts());
     const pxTotal = state.pxTestSide + 1 + state.pxOtherSide;
-    elColCountLabel.textContent = `${hdrCols.length} hdr + ${pxTotal} px (${state.pxTestSide}+1+${state.pxOtherSide})`;
+    elColCountLabel.textContent = `${hdrCols.length} cols (≤${pxTotal} px in Profile_Vector)`;
   }
 
   function updateHotkeyUI() {
@@ -1025,7 +1025,7 @@
       return { handled: false, plotted: false, reason, error: resp && resp.error };
     }
 
-    const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker)$/i.test(String(cell || '').trim()));
+    const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker|Profile_Vector)$/i.test(String(cell || '').trim()));
     let headerCols = null;
     let rowCols = null;
     if (Array.isArray(resp.rowCols)) {

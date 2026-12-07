@@ -48,7 +48,7 @@
         <button id="btnRemoteCapture" type="button" class="btn btn-capture" title="Trigger capture on paired phone (Shortcut: Shift+Space)" disabled>
           Remote Capture
         </button>
-        <button id="btnCopyHeader" type="button" class="btn btn-plot" title="Copy the constant header row (ending at Vector_Marker) to paste into Row 1">
+        <button id="btnCopyHeader" type="button" class="btn btn-plot" title="Copy the 32-column constant header row (ending at Vector_Marker, Profile_Vector) to paste into Row 1">
           Copy Header
         </button>
       </div>
@@ -212,15 +212,15 @@
           </select>
         </div>
         <div class="setting-row">
-          <span class="setting-lbl">Test-side span (px from C)</span>
+          <span class="setting-lbl">Max test-side span (px from C)</span>
           <input id="inPxTestSide" class="num-input" type="number" min="10" max="1500" step="10" value="160" />
         </div>
         <div class="setting-row">
-          <span class="setting-lbl">Opposite-side span (px from C)</span>
+          <span class="setting-lbl">Max opposite-side span (px from C)</span>
           <input id="inPxOtherSide" class="num-input" type="number" min="5" max="1000" step="5" value="50" />
         </div>
         <div class="setting-row">
-          <span id="colCountLabel" class="setting-lbl muted-xs">242 cols (160+1+50 px)</span>
+          <span id="colCountLabel" class="setting-lbl muted-xs">32 cols (≤211 px in Profile_Vector)</span>
           <button id="btnRearmSpan" type="button" class="btn btn-sm">Re-Check Span</button>
         </div>
       </div>

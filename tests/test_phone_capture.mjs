@@ -174,28 +174,52 @@ const HK = require('../shared/js/hotkey-util.js');
   const headers = FMT.buildHeaderColumns(received.packet, opts);
   const row = FMT.formatRowTsv(received.packet, pcVecs, opts);
   const markerIdx = headers.indexOf('Vector_Marker');
-  assert.equal(markerIdx, headers.length - 1, 'Constant header row must end at Vector_Marker');
+  const vecIdx = headers.indexOf('Profile_Vector');
+  assert.equal(markerIdx, headers.length - 2, 'Constant header row must end with Vector_Marker, Profile_Vector');
+  assert.equal(vecIdx, headers.length - 1, 'Profile_Vector must be immediately after Vector_Marker');
   assert.equal(row.cols[markerIdx], '*', 'Vector_Marker cell must be "*"');
-  assert.equal(row.cols.length, headers.length + opts.pxTestSide + 1 + opts.pxOtherSide);
+  assert.equal(row.cols.length, headers.length, 'Header and every data row must have identical fixed column count (R read.table ready!)');
   assert.deepEqual(headers.slice(0, 6), ['T_Peak', 'C_Peak', 'TC_Peak', 'T_AUC', 'C_AUC', 'TC_AUC']);
-  assert.ok(parseFloat(row.cols[markerIdx + 1 + opts.pxTestSide]) > 80, 'Control pixel 0 (after *) must land directly on Control peak');
+  const packedStr = row.cols[vecIdx];
+  assert.ok(packedStr.startsWith('[') && packedStr.endsWith(']'), 'Profile_Vector must be bracketed [...]');
+  assert.ok(!/[\t\r\n "'#]/.test(packedStr), 'Profile_Vector must contain no tabs, spaces, quotes, or # (TSV/JSON/R read.table safe)');
+  assert.ok(Array.isArray(JSON.parse(packedStr)), 'Profile_Vector must be a valid JSON numeric array [v0,v1,...]');
+  const unpacked = FMT.parsePackedVectorCell(packedStr);
+  const actualTestPx = parseInt(row.cols[headers.indexOf('Px_Test_Side')], 10);
+  const actualOtherPx = parseInt(row.cols[headers.indexOf('Px_Other_Side')], 10);
+  assert.equal(unpacked.length, actualTestPx + 1 + actualOtherPx, 'Packed vector must have zero blank padding cells');
+  assert.ok(unpacked[actualTestPx] > 80, 'Control pixel 0 (at index Px_Test_Side inside Profile_Vector) must land directly on Control peak');
   assert.ok(parseFloat(row.cols[headers.indexOf('T_Peak')]) > 50, 'PC T_Peak must preserve strong test signal');
 
-  // Round-trip test 1: with header row
+  // Round-trip test 1: with header row (single-cell packed Profile_Vector)
   const parsedWithHdr = FMT.parseSpreadsheetRow(headers, row.cols);
-  assert.equal(parsedWithHdr.ok, true, 'parseSpreadsheetRow must succeed on exported row');
+  assert.equal(parsedWithHdr.ok, true, 'parseSpreadsheetRow must succeed on single-cell packed row');
   assert.ok(parsedWithHdr.pxCount > 100, `Expected >100 parsed pixels, got ${parsedWithHdr.pxCount}`);
   assert.ok(Math.abs(parsedWithHdr.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
   assert.ok(Math.abs(parsedWithHdr.packet.data.lines[0].signal - received.packet.data.lines[0].signal) < 0.2);
 
-  // Round-trip test 2: COMPLETELY HEADERLESS + 4 prepended experimental-condition columns + different width!
+  // Round-trip test 2: COMPLETELY HEADERLESS + 4 prepended experimental-condition columns + different vector length!
   const wideRow = FMT.formatRowTsv(received.packet, pcVecs, { pxTestSide: 190, pxOtherSide: 65, vectorSource: 'smooth', seqNum: 2 });
+  assert.equal(wideRow.cols.length, headers.length, 'Rows with different vector lengths still have identical column count!');
   const prefixedNoHdrRow = ['Sample-42', '25 ng/mL', 'PBS-T', 'Rep 3', ...wideRow.cols];
   const parsedNoHdr = FMT.parseSpreadsheetRow(null, prefixedNoHdrRow);
   assert.equal(parsedNoHdr.ok, true, 'parseSpreadsheetRow must succeed with NO header and prepended columns');
   assert.ok(Math.abs(parsedNoHdr.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
   assert.ok(Math.abs(parsedNoHdr.packet.data.lines[0].signal - received.packet.data.lines[0].signal) < 0.2);
   assert.ok(parsedNoHdr.captureId.endsWith('-0002'), `Expected captureId ending -0002, got ${parsedNoHdr.captureId}`);
+
+  // Round-trip test 3: Backward compatibility with multi-column '*' rows that had leading blank cells!
+  {
+    const multiCols = [
+      ...row.cols.slice(0, vecIdx),
+      '', '', '', '', '', // 5 simulated leading blank cells
+      ...unpacked.map((v) => v.toFixed(2))
+    ];
+    multiCols[headers.indexOf('Px_Test_Side')] = String(actualTestPx + 5);
+    const parsedMulti = FMT.parseSpreadsheetRow(null, multiCols);
+    assert.equal(parsedMulti.ok, true, 'parseSpreadsheetRow must still parse legacy multi-column "*" rows with leading blanks');
+    assert.ok(Math.abs(parsedMulti.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
+  }
 
   // Verify T_A shoulder bounds strictly bracket the actual curve peak in x_mm!
   {
