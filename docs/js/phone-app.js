@@ -12,6 +12,7 @@
   const $ = (id) => document.getElementById(id);
 
   const elLinkBadge = $('linkBadge');
+  const elPhoneVersionBadge = $('phoneVersionBadge');
   const elVideoCornerMsg = $('videoCornerMsg');
   const elCamSelect = $('camSelect');
   const elBtnGuideToggle = $('btnGuideToggle');
@@ -569,10 +570,16 @@
           elLinkBadge.textContent = 'P2P WI-FI';
           elLinkBadge.className = 'link-pill pill-p2p';
           showCornerAlert('ok', 'Paired over local Wi-Fi!', 2200);
+          if (window.CHROME_EXT_VERSION && window.CHROME_EXT_VERSION.tag) {
+            link.send({ type: 'phone_hello_meta', version: window.CHROME_EXT_VERSION.tag }).catch(() => {});
+          }
         } else if (mode === 'relay') {
           elLinkBadge.textContent = 'E2E RELAY';
           elLinkBadge.className = 'link-pill pill-relay';
           showCornerAlert('ok', 'Paired via E2E Relay!', 2200);
+          if (window.CHROME_EXT_VERSION && window.CHROME_EXT_VERSION.tag) {
+            link.send({ type: 'phone_hello_meta', version: window.CHROME_EXT_VERSION.tag }).catch(() => {});
+          }
         } else if (mode === 'connecting') {
           elLinkBadge.textContent = 'PAIRING';
           elLinkBadge.className = 'link-pill pill-warn';
@@ -661,6 +668,9 @@
 
   // Boot
   (async function boot() {
+    if (elPhoneVersionBadge && window.CHROME_EXT_VERSION && window.CHROME_EXT_VERSION.tag) {
+      elPhoneVersionBadge.textContent = window.CHROME_EXT_VERSION.tag;
+    }
     syncGuideForZoom();
     if (elStageZoomWrap && targetZoom > 1.01) {
       elStageZoomWrap.style.transform = `scale(${targetZoom})`;

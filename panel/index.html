@@ -13,6 +13,7 @@
       <div class="brand">
         <span id="brandDot" class="brand-dot dot-wait"></span>
         <span>LFA Phone</span>
+        <span id="extVersionBadge" class="ver-tag" title="Extension version">v1.0.0</span>
       </div>
       <div class="top-badges">
         <span id="linkBadge" class="pill pill-wait">WAIT QR</span>
@@ -141,7 +142,30 @@
 
     <!-- 5. All Settings — Linear Categorized List -->
     <section class="settings-stack" aria-label="Settings">
-      <div class="settings-heading">Settings</div>
+      <div class="settings-head-row">
+        <div class="settings-heading">Settings</div>
+        <span id="presetStatusPill" class="pill preset-pill-clean" title="Parameters match loaded preset">PRESET CLEAN</span>
+      </div>
+
+      <!-- Category 0: Assay Presets (Version-Controlled JSON) -->
+      <div class="settings-cat">
+        <div class="cat-title">Assay Presets (Repo JSON &amp; Local Persistence)</div>
+        <div class="setting-row">
+          <span class="setting-lbl">Active preset</span>
+          <select id="selPreset">
+            <option value="default-lfa">Default LFA (Standard)</option>
+          </select>
+        </div>
+        <div id="presetMetaLine" class="preset-meta-line">
+          Local changes persist across Chrome restarts &amp; extension reloads.
+        </div>
+        <div class="preset-actions-row">
+          <button id="btnReloadPreset" type="button" class="btn btn-sm" title="Reload established parameters from repo presets/ file (resets local edits)">Reload Preset</button>
+          <button id="btnLoadPresetFile" type="button" class="btn btn-sm" title="Load a .json parameter file from disk">Load JSON</button>
+          <button id="btnSavePresetFile" type="button" class="btn btn-sm" title="Export current parameters as a git-ready .json preset file">Save JSON</button>
+          <input id="presetFileInput" type="file" accept=".json,application/json" hidden />
+        </div>
+      </div>
 
       <!-- Category 1: Capture & Hotkey -->
       <div class="settings-cat">
@@ -351,6 +375,8 @@
   <script src="./vendor/fia/js/fia-plot.js"></script>
 
   <!-- Shared Modules -->
+  <script src="../shared/js/version.js"></script>
+  <script src="../shared/js/preset-manager.js"></script>
   <script src="../shared/js/qr-svg.js"></script>
   <script src="../shared/js/p2p-link.js"></script>
   <script src="../shared/js/hotkey-util.js"></script>

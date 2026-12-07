@@ -20,6 +20,7 @@
   const FMT = window.LFARowFormatter;
   const RE1D = window.LFAReanalyze1D;
   const P2P = window.FIAP2P;
+  const PM = window.FIAPresetManager;
   const QR = window.FIAQrSvg;
   const isExt = Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id);
 
@@ -27,6 +28,7 @@
 
   // Header & QR
   const elBrandDot = $('brandDot');
+  const elExtVersionBadge = $('extVersionBadge');
   const elLinkBadge = $('linkBadge');
   const elStripBadge = $('stripBadge');
   const elLinkDetail = $('linkDetail');
@@ -90,6 +92,14 @@
   const elBtnIgnoreSpan = $('btnIgnoreSpan');
 
   // Linear Categorized Settings
+  const elPresetStatusPill = $('presetStatusPill');
+  const elSelPreset = $('selPreset');
+  const elPresetMetaLine = $('presetMetaLine');
+  const elBtnReloadPreset = $('btnReloadPreset');
+  const elBtnLoadPresetFile = $('btnLoadPresetFile');
+  const elBtnSavePresetFile = $('btnSavePresetFile');
+  const elPresetFileInput = $('presetFileInput');
+
   const elChkAutoInsert = $('chkAutoInsert');
   const elChkAutoAdvance = $('chkAutoAdvance');
   const elChkRequireLocked = $('chkRequireLocked');
@@ -188,6 +198,49 @@
     }
   };
 
+  function getLocalExtVersion() {
+    let manifestVer = '';
+    try {
+      if (isExt && chrome.runtime && chrome.runtime.getManifest) {
+        const mf = chrome.runtime.getManifest();
+        manifestVer = mf.version_name || (mf.version ? `v${mf.version}` : '');
+      }
+    } catch (_) {}
+    const jsVer = window.CHROME_EXT_VERSION || null;
+    const tag = manifestVer || (jsVer && jsVer.tag) || 'v1.0.0';
+    return {
+      tag,
+      commit: (jsVer && jsVer.commit) || '',
+      updatedAt: (jsVer && jsVer.updatedAt) || ''
+    };
+  }
+
+  const localVersionInfo = getLocalExtVersion();
+  let phoneVersionTag = '';
+  let repoPresetsCatalog = [];
+  let repoPresetById = new Map();
+  let presetMeta = {
+    id: 'default-lfa',
+    name: 'Default LFA (Standard)',
+    source: 'repo',
+    loadedAt: '',
+    baseline: null
+  };
+  let repoPresetUpdateAvailable = false;
+
+  function renderVersionBadge() {
+    if (!elExtVersionBadge) return;
+    const mismatch = Boolean(phoneVersionTag && phoneVersionTag !== localVersionInfo.tag);
+    elExtVersionBadge.textContent = localVersionInfo.tag;
+    elExtVersionBadge.classList.toggle('ver-mismatch', mismatch);
+    const parts = [`PC Ext: ${localVersionInfo.tag}`];
+    if (localVersionInfo.commit && localVersionInfo.commit !== 'local') parts.push(`commit ${localVersionInfo.commit}`);
+    if (phoneVersionTag) {
+      parts.push(`Phone: ${phoneVersionTag}${mismatch ? ' (version mismatch — refresh phone or git pull + Reload PC extension)' : ' (matched)'}`);
+    }
+    elExtVersionBadge.title = parts.join(' · ');
+  }
+
   function playChime(ok) {
     if (!state.chime) return;
     try {
@@ -232,18 +285,22 @@
       autoAdvanceRow: state.autoAdvanceRow,
       requireLocked: state.requireLocked,
       chime: state.chime,
-      lfaConfig: state.lfaConfig
+      lfaConfig: state.lfaConfig,
+      presetMeta
     };
     try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(payload)); } catch (_) {}
     if (isExt && chrome.storage && chrome.storage.local) {
       chrome.storage.local.set({ [SETTINGS_KEY]: payload, [HK.STORAGE_KEY]: state.hotkey });
     }
+    updatePresetDirtyUI();
   }
 
   function loadSettings() {
     return new Promise((resolve) => {
+      let foundSaved = false;
       const apply = (s) => {
         if (!s) return;
+        foundSaved = true;
         if (s.phoneBaseUrl && s.phoneBaseUrl !== LEGACY_PLACEHOLDER_URL) state.phoneBaseUrl = s.phoneBaseUrl;
         if (s.signalServer && s.signalServer !== P2P.LEGACY_NTFY_SERVER && s.signalServer !== 'https://ntfy.sh/') {
           state.signalServer = s.signalServer;
@@ -266,6 +323,9 @@
             state.lfaConfig.lock_require_zero_outliers = false;
           }
         }
+        if (s.presetMeta && typeof s.presetMeta === 'object') {
+          presetMeta = Object.assign({}, presetMeta, s.presetMeta);
+        }
       };
       try {
         const raw = localStorage.getItem(SETTINGS_KEY);
@@ -275,10 +335,127 @@
         chrome.storage.local.get([SETTINGS_KEY, HK.STORAGE_KEY], (res) => {
           if (res && res[SETTINGS_KEY]) apply(res[SETTINGS_KEY]);
           if (res && res[HK.STORAGE_KEY]) state.hotkey = res[HK.STORAGE_KEY];
-          resolve();
+          resolve(foundSaved);
         });
-      } else resolve();
+      } else resolve(foundSaved);
     });
+  }
+
+  // --- Version-Controlled Repo Presets + Save/Load JSON + Live EDITED Indicator ---
+  function getPresetUrl(relPath) {
+    if (isExt && chrome.runtime && chrome.runtime.getURL) {
+      return chrome.runtime.getURL(`presets/${relPath}`);
+    }
+    return `../presets/${relPath}`;
+  }
+
+  async function fetchRepoPreset(entry) {
+    const res = await fetch(getPresetUrl(entry.file), { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status} loading ${entry.file}`);
+    const text = await res.text();
+    return PM.parsePresetJson(text, entry.name);
+  }
+
+  function populatePresetSelect() {
+    if (!elSelPreset) return;
+    elSelPreset.innerHTML = '';
+    for (const p of repoPresetsCatalog) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      elSelPreset.appendChild(opt);
+    }
+    if (presetMeta.source === 'file' && !repoPresetById.has(presetMeta.id)) {
+      const opt = document.createElement('option');
+      opt.value = presetMeta.id;
+      opt.textContent = `Custom: ${presetMeta.name}`;
+      elSelPreset.appendChild(opt);
+    }
+    elSelPreset.value = presetMeta.id;
+  }
+
+  function updatePresetDirtyUI() {
+    if (!PM || !elPresetStatusPill || !elPresetMetaLine) return;
+    const diff = PM.diffAgainstBaseline(state, presetMeta.baseline);
+    const isRepo = repoPresetById.has(presetMeta.id);
+    if (elBtnReloadPreset) elBtnReloadPreset.disabled = !isRepo;
+
+    if (diff.dirty) {
+      elPresetStatusPill.textContent = `EDITED (${diff.changedKeys.length})`;
+      elPresetStatusPill.className = 'pill preset-pill-edited';
+      elPresetStatusPill.title = `Modified from "${presetMeta.name}": ${diff.changedKeys.join(', ')}`;
+      elPresetMetaLine.textContent = `Edited vs. "${presetMeta.name}" (${diff.changedKeys.slice(0, 4).join(', ')}${diff.changedKeys.length > 4 ? '…' : ''}) — Save JSON or Reload Preset.`;
+    } else if (repoPresetUpdateAvailable) {
+      elPresetStatusPill.textContent = 'REPO UPDATED';
+      elPresetStatusPill.className = 'pill preset-pill-update';
+      elPresetStatusPill.title = `The repo file for "${presetMeta.name}" changed after git pull/Reload. Click Reload Preset to adopt.`;
+      elPresetMetaLine.textContent = `Repo updated "${presetMeta.name}" — click Reload Preset to pull the latest defaults.`;
+    } else {
+      elPresetStatusPill.textContent = 'PRESET CLEAN';
+      elPresetStatusPill.className = 'pill preset-pill-clean';
+      elPresetStatusPill.title = `Parameters match "${presetMeta.name}" (${presetMeta.source === 'file' ? 'loaded JSON' : 'repo preset'})`;
+      elPresetMetaLine.textContent = `Matches "${presetMeta.name}" · Local edits persist across restarts & reloads.`;
+    }
+  }
+
+  async function applyLoadedPreset(parsed, source, announce) {
+    PM.applyPresetToState(state, parsed);
+    presetMeta = {
+      id: parsed.id,
+      name: parsed.name,
+      source: source || 'repo',
+      loadedAt: new Date().toISOString(),
+      baseline: PM.extractPresetPayload(state)
+    };
+    repoPresetUpdateAvailable = false;
+    populatePresetSelect();
+    syncInputsFromState();
+    saveSettings();
+    pushConfigToPhone();
+    if (announce) {
+      showToast(true, `Loaded preset "${parsed.name}"`);
+    }
+  }
+
+  async function initPresets(hadSavedSettings) {
+    if (!PM) return;
+    try {
+      const idxRes = await fetch(getPresetUrl('index.json'), { cache: 'no-store' });
+      if (idxRes.ok) {
+        const idx = await idxRes.json();
+        repoPresetsCatalog = Array.isArray(idx.presets) ? idx.presets : [];
+        repoPresetById = new Map(repoPresetsCatalog.map((p) => [p.id, p]));
+      }
+    } catch (_) {}
+
+    const activeRepoEntry = repoPresetById.get(presetMeta.id) || repoPresetsCatalog[0] || null;
+    if (activeRepoEntry) {
+      try {
+        const freshRepoPreset = await fetchRepoPreset(activeRepoEntry);
+        if (!hadSavedSettings) {
+          await applyLoadedPreset(freshRepoPreset, 'repo', false);
+          return;
+        }
+        if (!presetMeta.baseline) {
+          presetMeta.id = freshRepoPreset.id;
+          presetMeta.name = freshRepoPreset.name;
+          presetMeta.source = 'repo';
+          presetMeta.baseline = freshRepoPreset.settings;
+          saveSettings();
+        } else if (presetMeta.source === 'repo') {
+          const repoChanged = PM.diffAgainstBaseline(
+            { ...freshRepoPreset.settings, lfaConfig: freshRepoPreset.settings.lfaConfig },
+            presetMeta.baseline
+          );
+          repoPresetUpdateAvailable = repoChanged.dirty;
+        }
+      } catch (_) {}
+    } else if (!presetMeta.baseline) {
+      presetMeta.baseline = PM.extractPresetPayload(state);
+    }
+
+    populatePresetSelect();
+    updatePresetDirtyUI();
   }
 
   let toastTimer = null;
@@ -520,6 +697,12 @@
         stateStr === 'degraded' ? 'pill-warn' : ''
       );
       updateColCount();
+      return;
+    }
+
+    if (msg.type === 'phone_hello_meta' && msg.version) {
+      phoneVersionTag = String(msg.version).trim();
+      renderVersionBadge();
       return;
     }
 
@@ -994,6 +1177,78 @@
     elSpanAlert.classList.remove('show');
   });
 
+  // Category 0: Assay Presets (Select / Reload / Load JSON / Save JSON)
+  if (elSelPreset) {
+    elSelPreset.addEventListener('change', async () => {
+      const entry = repoPresetById.get(elSelPreset.value);
+      if (!entry) return;
+      try {
+        const parsed = await fetchRepoPreset(entry);
+        await applyLoadedPreset(parsed, 'repo', true);
+      } catch (err) {
+        showToast(false, `Could not load preset: ${err.message || err}`);
+      }
+    });
+  }
+  if (elBtnReloadPreset) {
+    elBtnReloadPreset.addEventListener('click', async () => {
+      const entry = repoPresetById.get(presetMeta.id) || repoPresetsCatalog[0];
+      if (!entry) {
+        showToast(false, 'No repo preset available to reload.');
+        return;
+      }
+      try {
+        const parsed = await fetchRepoPreset(entry);
+        await applyLoadedPreset(parsed, 'repo', true);
+      } catch (err) {
+        showToast(false, `Reload failed: ${err.message || err}`);
+      }
+    });
+  }
+  if (elBtnLoadPresetFile && elPresetFileInput) {
+    elBtnLoadPresetFile.addEventListener('click', () => {
+      elPresetFileInput.value = '';
+      elPresetFileInput.click();
+    });
+    elPresetFileInput.addEventListener('change', async () => {
+      const file = elPresetFileInput.files && elPresetFileInput.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const fallbackName = file.name.replace(/\.json$/i, '');
+        const parsed = PM.parsePresetJson(text, fallbackName);
+        await applyLoadedPreset(parsed, 'file', true);
+      } catch (err) {
+        showToast(false, `Invalid preset JSON: ${err.message || err}`);
+      }
+    });
+  }
+  if (elBtnSavePresetFile) {
+    elBtnSavePresetFile.addEventListener('click', () => {
+      if (!PM) return;
+      const baseId = (presetMeta.id || 'custom-lfa').replace(/[^a-z0-9_-]/gi, '-');
+      const jsonText = PM.serializePresetJson({
+        id: baseId,
+        name: presetMeta.name || 'Custom LFA Preset',
+        extVersion: localVersionInfo.tag
+      }, state);
+      const blob = new Blob([jsonText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseId}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      presetMeta.baseline = PM.extractPresetPayload(state);
+      presetMeta.loadedAt = new Date().toISOString();
+      repoPresetUpdateAvailable = false;
+      saveSettings();
+      showToast(true, `Saved ${baseId}.json (drop into presets/ to commit to GitHub)`);
+    });
+  }
+
   // Category 1: Capture & Hotkey
   elChkAutoInsert.addEventListener('change', () => {
     state.autoInsertSheets = elChkAutoInsert.checked;
@@ -1168,7 +1423,9 @@
 
   // Boot
   (async function boot() {
-    await loadSettings();
+    renderVersionBadge();
+    const hadSaved = await loadSettings();
+    await initPresets(hadSaved);
     syncInputsFromState();
     saveSettings();
     await startNewPairingSession(false);

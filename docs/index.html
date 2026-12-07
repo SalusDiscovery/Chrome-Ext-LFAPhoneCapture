@@ -10,7 +10,10 @@
   <div class="phone-shell">
     <!-- Fixed single-line header (never resizes or wraps) -->
     <header class="top-bar">
-      <div class="brand">FIA Phone Reader</div>
+      <div class="brand">
+        <span>FIA Phone Reader</span>
+        <span id="phoneVersionBadge" class="ver-tag">v1.0.0</span>
+      </div>
       <span id="linkBadge" class="link-pill pill-warn">PAIRING</span>
     </header>
 
@@ -71,7 +74,8 @@
   <script src="./vendor/fia/js/fia-stream.js?v=9bfea48172"></script>
 
   <!-- P2P WebRTC Link + Mobile Controller -->
+  <script src="./js/version.js?v=v1.0.0"></script>
   <script src="./js/p2p-link.js?v=9bfea48172"></script>
-  <script src="./js/phone-app.js?v=9bfea48174"></script>
+  <script src="./js/phone-app.js?v=9bfea48175"></script>
 </body>
 </html>

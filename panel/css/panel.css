@@ -56,6 +56,22 @@ html, body {
   white-space: nowrap;
 }
 
+.ver-tag {
+  font-size: 10px;
+  font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.ver-tag.ver-mismatch {
+  color: #fde68a;
+  background: var(--warn-bg);
+  border-color: var(--warn);
+}
+
 .brand-dot {
   width: 9px;
   height: 9px;
@@ -422,6 +438,47 @@ select, input[type="number"], input[type="text"], input[type="url"] {
   border-bottom: 1px solid rgba(30, 41, 59, 0.65);
 }
 .setting-row:last-child { border-bottom: none; }
+
+.settings-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preset-pill-clean {
+  background: rgba(16, 185, 129, 0.14);
+  color: #86efac;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.preset-pill-edited {
+  background: var(--warn-bg);
+  color: #fde68a;
+  border-color: var(--warn);
+}
+.preset-pill-update {
+  background: #0c4a6e;
+  color: #7dd3fc;
+  border-color: #38bdf8;
+}
+
+.preset-meta-line {
+  padding: 5px 10px;
+  font-size: 11px;
+  color: var(--muted);
+  border-bottom: 1px solid rgba(30, 41, 59, 0.65);
+}
+
+.preset-actions-row {
+  display: flex;
+  gap: 6px;
+  padding: 7px 10px;
+  flex-wrap: wrap;
+}
+.preset-actions-row .btn {
+  flex: 1;
+  min-width: 82px;
+}
 
 .setting-row-col {
   display: flex;

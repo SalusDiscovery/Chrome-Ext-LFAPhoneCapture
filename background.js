@@ -108,12 +108,15 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
     return new Promise((r) => setTimeout(r, ms));
   };
 
-  // Do not interrupt if the user is actively typing in a visible cell editor or formula bar
+  // Do not interrupt if the user is actively typing in the formula bar or a visible non-empty cell editor
   const activeEl = document.activeElement;
   if (activeEl) {
     const id = (activeEl.id || '').toLowerCase();
-    if (id.includes('formula')) return { inserted: false, reason: 'editing_formula' };
-    if (activeEl.classList && activeEl.classList.contains('cell-input')) {
+    const inFormula = id.includes('formula') || Boolean(activeEl.closest && activeEl.closest('#t-formula-bar-input'));
+    if (inFormula && (activeEl.textContent || '').trim().length > 0) {
+      return { inserted: false, reason: 'editing_formula' };
+    }
+    if (!inFormula && activeEl.classList && activeEl.classList.contains('cell-input')) {
       const r = activeEl.getBoundingClientRect();
       if (r.left > -100 && r.top > -100 && (activeEl.textContent || '').length > 0) {
         return { inserted: false, reason: 'editing_cell' };
@@ -124,11 +127,12 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
   const iframe = document.querySelector('iframe.docs-texteventtarget-iframe');
   const win = (iframe && iframe.contentWindow) ? iframe.contentWindow : window;
   const doc = (iframe && iframe.contentDocument) ? iframe.contentDocument : document;
+  // Never fall back to document.querySelector('.cell-input') — the first .cell-input in Google Sheets
+  // is #t-formula-bar-input (the formula entry bar at the top of the sheet!).
   const target =
     (doc && doc.querySelector('[contenteditable="true"]')) ||
     (doc && doc.body) ||
-    document.querySelector('.cell-input') ||
-    document.activeElement;
+    ((activeEl && !(activeEl.closest && activeEl.closest('#t-formula-bar-input'))) ? activeEl : null);
 
   if (!target) {
     return { inserted: false, reason: 'no_target' };
@@ -188,7 +192,9 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
     target.dispatchEvent(pasteEv);
     const pasteHandled = Boolean(pasteEv.defaultPrevented);
 
-    await pause(180);
+    // Always allow a real wall-clock settle window after paste (avoid firing ArrowDown 0.1 ms
+    // before Sheets finishes committing the pasted row when Chrome is backgrounded on Windows/Mac)
+    await new Promise((r) => setTimeout(r, 180));
     const afterPasteCell = readNameBox();
     const rangeExpanded = Boolean(afterPasteCell && afterPasteCell.includes(':'));
     const cellChanged = Boolean(afterPasteCell && startCell && afterPasteCell !== startCell);
@@ -196,13 +202,19 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
 
     let nextCell = afterPasteCell || startCell;
     if (inserted && autoAdvance) {
+      // Explicitly re-focus docs-texteventtarget-iframe before ArrowDown so Windows Chrome
+      // delivers ArrowDown to the sheet grid rather than the formula bar!
+      try { if (iframe && iframe.focus) iframe.focus({ preventScroll: true }); } catch (_) {}
+      try { target.focus({ preventScroll: true }); } catch (_) {}
       fireKey(target, 'ArrowDown', 'ArrowDown', 40);
-      await pause(110);
+      await pause(120);
       nextCell = readNameBox() || nextCell;
 
-      if (nextCell === afterPasteCell && document.activeElement && document.activeElement !== target) {
-        fireKey(document.activeElement, 'ArrowDown', 'ArrowDown', 40);
-        await pause(100);
+      if (nextCell === afterPasteCell || (nextCell && nextCell.includes(':'))) {
+        try { if (iframe && iframe.focus) iframe.focus({ preventScroll: true }); } catch (_) {}
+        try { target.focus({ preventScroll: true }); } catch (_) {}
+        fireKey(target, 'ArrowDown', 'ArrowDown', 40);
+        await pause(110);
         nextCell = readNameBox() || nextCell;
       }
     }

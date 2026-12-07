@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "defaultPresetId": "default-lfa",
+  "presets": [
+    {
+      "id": "default-lfa",
+      "name": "Default LFA (Standard)",
+      "file": "default-lfa.json"
+    },
+    {
+      "id": "narrow-dipstick",
+      "name": "Narrow / Sharp Dipstick",
+      "file": "narrow-dipstick.json"
+    },
+    {
+      "id": "broad-cassette",
+      "name": "Broad / Diffused Cassette",
+      "file": "broad-cassette.json"
+    }
+  ]
+}

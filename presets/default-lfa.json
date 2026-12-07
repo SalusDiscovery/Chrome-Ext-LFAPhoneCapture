@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "id": "default-lfa",
+  "name": "Default LFA (Standard)",
+  "description": "Balanced adaptive-window Warrick + finite-support Beta prior preset validated across 20 commercial LFA strips.",
+  "settings": {
+    "pxTestSide": 160,
+    "pxOtherSide": 50,
+    "vectorSource": "smooth",
+    "autoInsertSheets": true,
+    "autoAdvanceRow": true,
+    "requireLocked": true,
+    "lfaConfig": {
+      "registration_mode": "guide_assisted",
+      "guide_orientation": "landscape",
+      "channel": "G",
+      "conjugate_color": "magenta",
+      "local_bg_mode": "warrick",
+      "als_lambda_factor": 8.0,
+      "als_p": 3.16227766e-6,
+      "local_als_lambda_mult": 2.0,
+      "peak_smooth_mult": 0.25,
+      "adaptive_peak_window": true,
+      "adaptive_auc_gain_thresh": 0.055,
+      "peak_win_mult": 3.2,
+      "warrick_subtract_chord": false,
+      "rolling_frames": 9,
+      "rolling_outlier_confidence": 0.99,
+      "test_offset_mm": -5.0,
+      "test_min_dist_mm": 3.5,
+      "test_beta_mode_t": 0.2,
+      "test_use_beta": true,
+      "test_search_sigma_mm": 1.0,
+      "magenta_ratio_penalty": 2.0,
+      "min_peak_mad_mult": 3.5,
+      "lock_max_ctrl_rel_dev": 0.06,
+      "lock_max_culled_outliers": 2,
+      "lock_require_zero_outliers": false,
+      "compute_auc": true
+    }
+  }
+}
