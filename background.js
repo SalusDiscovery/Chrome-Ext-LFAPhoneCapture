@@ -137,11 +137,40 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
   const startCell = readNameBox();
 
   try {
-    try { target.focus({ preventScroll: true }); } catch (_) {}
-
     const DT = win.DataTransfer || window.DataTransfer;
     const CE = win.ClipboardEvent || window.ClipboardEvent;
     const KE = win.KeyboardEvent || window.KeyboardEvent;
+
+    const fireKey = (el, key, code, keyCode) => {
+      if (!el) return;
+      const elWin = (el.ownerDocument && el.ownerDocument.defaultView) ? el.ownerDocument.defaultView : win;
+      const K = elWin.KeyboardEvent || KE;
+      for (const evType of ['keydown', 'keyup']) {
+        const kev = new K(evType, {
+          key,
+          code,
+          keyCode,
+          which: keyCode,
+          bubbles: true,
+          cancelable: true,
+          view: elWin
+        });
+        try { Object.defineProperty(kev, 'keyCode', { value: keyCode }); } catch (_) {}
+        try { Object.defineProperty(kev, 'which', { value: keyCode }); } catch (_) {}
+        el.dispatchEvent(kev);
+      }
+    };
+
+    // Ensure Google Sheets is NOT "double-clicked" into Cell Edit Mode before pasting:
+    // Escape cleanly exits an open/empty cell editor back to normal cell selection (and is a
+    // harmless no-op when already in normal Grid Navigation Mode).
+    if (activeEl && activeEl.classList && activeEl.classList.contains('cell-input')) {
+      fireKey(activeEl, 'Escape', 'Escape', 27);
+    }
+    fireKey(target, 'Escape', 'Escape', 27);
+    await pause(40);
+
+    try { target.focus({ preventScroll: true }); } catch (_) {}
 
     const dt = new DT();
     if (html) dt.setData('text/html', html);
@@ -167,29 +196,12 @@ async function mainWorldAutoInsertSheets(tsv, html, autoAdvance) {
 
     let nextCell = afterPasteCell || startCell;
     if (inserted && autoAdvance) {
-      const fireArrowDown = (el) => {
-        for (const evType of ['keydown', 'keyup']) {
-          const kev = new KE(evType, {
-            key: 'ArrowDown',
-            code: 'ArrowDown',
-            keyCode: 40,
-            which: 40,
-            bubbles: true,
-            cancelable: true,
-            view: win
-          });
-          try { Object.defineProperty(kev, 'keyCode', { value: 40 }); } catch (_) {}
-          try { Object.defineProperty(kev, 'which', { value: 40 }); } catch (_) {}
-          el.dispatchEvent(kev);
-        }
-      };
-
-      fireArrowDown(target);
+      fireKey(target, 'ArrowDown', 'ArrowDown', 40);
       await pause(110);
       nextCell = readNameBox() || nextCell;
 
       if (nextCell === afterPasteCell && document.activeElement && document.activeElement !== target) {
-        fireArrowDown(document.activeElement);
+        fireKey(document.activeElement, 'ArrowDown', 'ArrowDown', 40);
         await pause(100);
         nextCell = readNameBox() || nextCell;
       }
