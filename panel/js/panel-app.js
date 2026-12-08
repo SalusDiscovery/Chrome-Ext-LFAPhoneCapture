@@ -112,6 +112,7 @@
 
   const elSelGuide = $('selGuide');
   const elSelConjugate = $('selConjugate');
+  const elInProfileWidthRatio = $('inProfileWidthRatio');
   const elInTestOffset = $('inTestOffset');
   const elInTestMinDist = $('inTestMinDist');
   const elInBetaModeT = $('inBetaModeT');
@@ -171,6 +172,7 @@
       guide_orientation: 'portrait',
       channel: 'G',
       conjugate_color: 'magenta',
+      profile_width_ratio: 0.6,
       local_bg_mode: 'warrick',
       als_lambda_factor: 8.0,
       als_p: 3.16227766e-6,
@@ -546,6 +548,7 @@
     const c = state.lfaConfig;
     elSelGuide.value = c.guide_orientation;
     elSelConjugate.value = c.conjugate_color;
+    elInProfileWidthRatio.value = String(c.profile_width_ratio ?? 0.6);
     elInTestOffset.value = String(c.test_offset_mm);
     elInTestMinDist.value = String(c.test_min_dist_mm ?? 3.5);
     elInBetaModeT.value = String(c.test_beta_mode_t ?? 0.2);
@@ -1397,6 +1400,10 @@
     c.guide_orientation = elSelGuide.value;
     c.registration_mode = elSelGuide.value === 'auto' ? 'auto_strip' : 'guide_assisted';
     c.conjugate_color = elSelConjugate.value;
+    const pwr = parseFloat(elInProfileWidthRatio.value);
+    if (Number.isFinite(pwr) && pwr >= 0.05 && pwr <= 1.0) {
+      c.profile_width_ratio = Math.max(0.10, Math.min(0.85, pwr));
+    }
 
     const off = parseFloat(elInTestOffset.value);
     if (Number.isFinite(off)) {
@@ -1443,7 +1450,7 @@
     pushConfigToPhone();
   };
   for (const el of [
-    elSelGuide, elSelConjugate, elInTestOffset, elInTestMinDist, elInBetaModeT,
+    elSelGuide, elSelConjugate, elInProfileWidthRatio, elInTestOffset, elInTestMinDist, elInBetaModeT,
     elInTestSigma, elInMagentaPenalty, elInMadMult,
     elSelLocalBg, elInAlsLambda, elInAlsLogP, elInLocalLambda, elInPeakSmooth,
     elChkAdaptiveWin, elInAdaptiveGainPct, elInPeakWinMult,

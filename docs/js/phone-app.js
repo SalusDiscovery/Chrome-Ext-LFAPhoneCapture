@@ -65,6 +65,7 @@
     guide_orientation: 'portrait',
     channel: 'G',
     conjugate_color: 'magenta',
+    profile_width_ratio: 0.6,
     local_bg_mode: 'warrick',
     rolling_frames: 9,
     rolling_outlier_confidence: 0.99,
@@ -542,12 +543,19 @@
   }
 
   function stopCamera() {
-    if (stream) stream.stopVideo();
+    if (stream) {
+      stream.stopVideo();
+      stream.reset().catch(() => {});
+    }
     if (camera) camera.stop();
     camRunning = false;
+    lastPacket = null;
+    lastVectors = null;
+    if (elOverlayLayer) elOverlayLayer.innerHTML = '';
     elBtnToggleCam.textContent = 'Start';
     elBtnToggleCam.classList.add('btn-primary');
     updateTorchUI();
+    updateCaptureButtonState();
     elStageCta.style.display = 'flex';
   }
 

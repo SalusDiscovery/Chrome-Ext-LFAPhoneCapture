@@ -43,6 +43,8 @@
       this.lastPacket = null;
       this.lastVectors = null;
       this.lastBurstCount = 0;
+      this._resetEpoch = 0;
+      this._inFlightEpoch = 0;
       this.pendingRequests = new Map();
       this.nextReqId = 1;
     }
@@ -86,6 +88,7 @@
 
       if (msg.type === 'result') {
         this.inFlight = false;
+        if (this._inFlightEpoch !== this._resetEpoch) return;
         this.lastPacket = msg.packet;
         this.lastVectors = msg.vectors;
         this.lastBurstCount = msg.burstCount || 0;
@@ -129,6 +132,15 @@
     }
 
     reset() {
+      this._resetEpoch++;
+      this.inFlight = false;
+      this.lastPacket = null;
+      this.lastVectors = null;
+      this.lastBurstCount = 0;
+      this.lastTickMs = 0;
+      if (this.options.overlayContainerEl) {
+        this.options.overlayContainerEl.innerHTML = '';
+      }
       if (!this.worker || !this.ready) return Promise.resolve();
       return new Promise((resolve, reject) => {
         const reqId = this.nextReqId++;
@@ -218,6 +230,7 @@
             this.videoEl && this.videoEl.readyState >= 2 && this.videoEl.videoWidth > 0) {
           this.lastTickMs = now;
           this.inFlight = true;
+          this._inFlightEpoch = this._resetEpoch;
           const { width, height } = this._drawOrientedToCanvas(
             this.videoEl, this.videoEl.videoWidth, this.videoEl.videoHeight
           );
@@ -243,9 +256,17 @@
 
     stopVideo() {
       this.running = false;
+      this._resetEpoch++;
+      this.inFlight = false;
+      this.lastPacket = null;
+      this.lastVectors = null;
+      this.lastBurstCount = 0;
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId);
         this.rafId = null;
+      }
+      if (this.options.overlayContainerEl) {
+        this.options.overlayContainerEl.innerHTML = '';
       }
     }
 

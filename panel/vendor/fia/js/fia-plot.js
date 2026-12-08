@@ -514,6 +514,31 @@
           // Bump directly up against the underside of the X-axis; overflows are cropped by clip rect!
           ctx.drawImage(crop.canvas, drawX, xAxisY + 1, drawW, drawH);
 
+          // Dashed yellow pixel bounds showing the exact transverse profile_width_ratio band quantified
+          const profRatio = Number.isFinite(disp.profile_width_ratio)
+            ? clamp(disp.profile_width_ratio, 0.05, 1.0)
+            : 0.60;
+          const stripWidPx = Math.max(4, crop.stripWidthPx || (pose && pose.strip_width_px) || (crop.totalWidthPx * 0.7));
+          const bandPx = clamp(profRatio * stripWidPx, 3.0, stripWidPx * 0.85);
+          const scaleY = drawH / Math.max(1, crop.totalWidthPx);
+          const stripMidY = (xAxisY + 1) + 0.5 * drawH;
+          const halfBandDraw = 0.5 * bandPx * scaleY;
+          const bx0 = Math.max(padL, drawX);
+          const bx1 = Math.min(padL + plotW, drawX + drawW);
+          if (bx1 > bx0 + 2 && halfBandDraw >= 1.0) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+            ctx.lineWidth = 1.25;
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(bx0, stripMidY - halfBandDraw);
+            ctx.lineTo(bx1, stripMidY - halfBandDraw);
+            ctx.moveTo(bx0, stripMidY + halfBandDraw);
+            ctx.lineTo(bx1, stripMidY + halfBandDraw);
+            ctx.stroke();
+            ctx.restore();
+          }
+
           // Tiny tick marks on strip image showing exact C and T_A positions
           ctx.strokeStyle = 'rgba(239,68,68,0.85)';
           ctx.lineWidth = 1.5;

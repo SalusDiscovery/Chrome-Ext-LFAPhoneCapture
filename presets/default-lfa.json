@@ -15,6 +15,7 @@
       "guide_orientation": "portrait",
       "channel": "G",
       "conjugate_color": "magenta",
+      "profile_width_ratio": 0.6,
       "local_bg_mode": "warrick",
       "als_lambda_factor": 8.0,
       "als_p": 3.16227766e-6,
