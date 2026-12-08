@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "FIA LFA Phone Capture — P2P Spreadsheet Side Panel",
   "short_name": "LFA Phone",
-  "version": "1.0.12",
-  "version_name": "v1.0.12",
+  "version": "1.0.13",
+  "version_name": "v1.0.13",
   "description": "Pair your smartphone via QR code over local Wi-Fi (WebRTC P2P) to run real-time LFA analysis on the phone and push single-row TSV captures straight to your PC clipboard for Google Sheets & Excel.",
   "permissions": [
     "sidePanel",
