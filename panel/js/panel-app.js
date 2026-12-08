@@ -168,7 +168,7 @@
     chime: true,
     lfaConfig: {
       registration_mode: 'guide_assisted',
-      guide_orientation: 'landscape',
+      guide_orientation: 'portrait',
       channel: 'G',
       conjugate_color: 'magenta',
       local_bg_mode: 'warrick',

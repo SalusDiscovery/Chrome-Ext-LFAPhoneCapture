@@ -28,8 +28,8 @@
   const elBtnCaptureSend = $('btnCaptureSend');
 
   const GUIDE_CYCLE = [
-    { value: 'landscape', label: '⇄ Land' },
     { value: 'portrait',  label: '⇅ Port' },
+    { value: 'landscape', label: '⇄ Land' },
     { value: 'auto',      label: '✦ Auto' }
   ];
 
@@ -62,7 +62,7 @@
 
   const lfaConfig = {
     registration_mode: 'guide_assisted',
-    guide_orientation: 'landscape',
+    guide_orientation: 'portrait',
     channel: 'G',
     conjugate_color: 'magenta',
     local_bg_mode: 'warrick',
