@@ -515,6 +515,7 @@
           ctx.drawImage(crop.canvas, drawX, xAxisY + 1, drawW, drawH);
 
           // Dashed yellow pixel bounds showing the exact transverse profile_width_ratio band quantified
+          const disp = (pkt && pkt.data && pkt.data.display) || {};
           const profRatio = Number.isFinite(disp.profile_width_ratio)
             ? clamp(disp.profile_width_ratio, 0.05, 1.0)
             : 0.60;
