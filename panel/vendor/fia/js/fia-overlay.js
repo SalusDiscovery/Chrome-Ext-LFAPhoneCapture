@@ -84,13 +84,14 @@
       if (ov.label && labelX !== null && labelY !== null) {
         const baseFont = Math.max(12, Math.round(Math.min(w, h) * 0.022));
         const isLineTag = (role === 'control_line_label' || role === 'test_line_label');
-        const fontSize = isLineTag ? Math.round(baseFont * 1.2) : baseFont;
+        const fontSize = isLineTag ? Math.round(baseFont * 2.4) : baseFont;
         const fontWeight = isLineTag ? '700' : '600';
+        const strokeW = isLineTag ? Math.max(4, Math.round(fontSize * 0.14)) : 3;
         const ty = Math.max(fontSize + 2, labelY);
         parts.push(
           `<text data-role="${role}-label" x="${labelX}" y="${ty}" fill="${color}" ` +
           `font-size="${fontSize}px" font-family="system-ui, -apple-system, sans-serif" font-weight="${fontWeight}" ` +
-          `stroke="rgba(0,0,0,0.75)" stroke-width="3" paint-order="stroke">${escAttr(ov.label)}</text>`
+          `stroke="rgba(0,0,0,0.75)" stroke-width="${strokeW}" paint-order="stroke">${escAttr(ov.label)}</text>`
         );
       }
     }
@@ -182,12 +183,12 @@
 
       if (ov.label && labelX !== null && labelY !== null) {
         const isLineTag = (ov.role === 'control_line_label' || ov.role === 'test_line_label');
-        const drawFont = isLineTag ? Math.round(fontSize * 1.2) : fontSize;
+        const drawFont = isLineTag ? Math.round(fontSize * 2.4) : fontSize;
         const drawWeight = isLineTag ? '700' : '600';
         ctx.setLineDash([]);
         ctx.font = `${drawWeight} ${drawFont}px system-ui, -apple-system, sans-serif`;
         ctx.strokeStyle = 'rgba(0,0,0,0.78)';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = isLineTag ? Math.max(4, Math.round(drawFont * 0.14)) : 3;
         const ty = Math.max(drawFont + 2, labelY);
         ctx.strokeText(ov.label, labelX, ty);
         ctx.fillText(ov.label, labelX, ty);
