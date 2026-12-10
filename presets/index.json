@@ -16,6 +16,11 @@
       "id": "broad-cassette",
       "name": "Broad / Diffused Cassette",
       "file": "broad-cassette.json"
+    },
+    {
+      "id": "smart-fiducial-cassette",
+      "name": "Smart Fiducial Cassette (33×35 mm)",
+      "file": "smart-fiducial-cassette.json"
     }
   ]
 }

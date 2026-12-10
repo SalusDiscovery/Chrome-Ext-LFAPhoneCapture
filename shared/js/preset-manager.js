@@ -23,8 +23,20 @@
   const LFA_KEYS = [
     'registration_mode',
     'guide_orientation',
+    'calibration_mode',
+    'control_side',
+    'hydration_state',
+    'strip_length_mm',
+    'strip_width_mm',
+    'control_guess_norm_x',
+    'fiducial_rect_l_mm',
+    'fiducial_rect_w_mm',
+    'fiducial_square_mm',
+    'fiducial_offset_l_mm',
+    'fiducial_offset_w_mm',
     'channel',
     'conjugate_color',
+    'profile_width_ratio',
     'local_bg_mode',
     'als_lambda_factor',
     'als_p',
@@ -108,6 +120,10 @@
     if (state.lfaConfig.guide_orientation) {
       state.lfaConfig.registration_mode =
         state.lfaConfig.guide_orientation === 'auto' ? 'auto_strip' : 'guide_assisted';
+    }
+    // In calibrated SmartFiducial mode, manual control_side is auto/disabled
+    if (state.lfaConfig.calibration_mode === 'smart_fiducial') {
+      state.lfaConfig.control_side = 'auto';
     }
     return state;
   }

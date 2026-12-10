@@ -34,7 +34,7 @@
   ];
 
   const ZOOM_CYCLE = [2.0, 3.0, 1.0];
-  const SCREEN_TICK_NORM = 0.68; // Visual Control dot position on screen (68% right in Land, 32% from top in Port)
+  const SCREEN_TICK_NORM = 0.68; // Visual Control guide position on screen (68% right in Land, 68% down in Port -> C below T)
 
   let link = null;
   let camera = null;
@@ -63,6 +63,15 @@
   const lfaConfig = {
     registration_mode: 'guide_assisted',
     guide_orientation: 'portrait',
+    calibration_mode: 'legacy',
+    control_side: 'auto',
+    hydration_state: 'wet',
+    strip_length_mm: 26.0,
+    strip_width_mm: 4.5,
+    control_guess_norm_x: 0.66,
+    fiducial_rect_l_mm: 25.0,
+    fiducial_rect_w_mm: 23.0,
+    fiducial_square_mm: 6.0,
     channel: 'G',
     conjugate_color: 'magenta',
     profile_width_ratio: 0.6,
@@ -73,8 +82,8 @@
     test_min_dist_mm: 3.5,
     test_beta_mode_t: 0.2,
     test_use_beta: true,
-    test_search_sigma_mm: 1.0,
-    min_peak_mad_mult: 3.5,
+    test_search_sigma_mm: 1.5,
+    min_peak_mad_mult: 0.0,
     compute_auc: true
   };
 
@@ -339,8 +348,17 @@
     const culled = qual ? (qual.rolling_culled ?? 0) : 0;
 
     const stateLbl = st.ok ? stateStr.toUpperCase() : (st.codes?.[0] || stateStr.toUpperCase());
-    liveStatusText = `${stateLbl} · N=${bc}/${bt}${culled > 0 ? ` (-${culled})` : ''}`;
-    liveStatusKind = stateStr === 'locked' ? 'ok' : stateStr === 'tracking' ? 'track' : stateStr === 'degraded' ? 'warn' : '';
+    const cal = packet?.data?.calibration;
+    const devId = packet?.data?.device_id || (cal && cal.device_id) || '';
+    const devTag = devId ? ` · #${devId}` : '';
+    const glareWarn = Boolean(cal && cal.glare_warning);
+    if (glareWarn) {
+      liveStatusText = `⚠ ${cal.glare_warning_reason || st.message || 'Glare/clip — tilt slightly'}${devTag}`;
+      liveStatusKind = 'warn';
+    } else {
+      liveStatusText = `${stateLbl} · N=${bc}/${bt}${culled > 0 ? ` (-${culled})` : ''}${devTag}`;
+      liveStatusKind = stateStr === 'locked' ? 'ok' : stateStr === 'tracking' ? 'track' : stateStr === 'degraded' ? 'warn' : '';
+    }
     renderCornerMsg();
 
     let liveCrop = null;
@@ -605,15 +623,36 @@
         if (msg.type === 'config_update') {
           if (msg.lfaConfig) {
             const prevOrient = lfaConfig.guide_orientation;
+            const prevCal = lfaConfig.calibration_mode;
+            const prevCtrlSide = lfaConfig.control_side;
             Object.assign(lfaConfig, msg.lfaConfig);
+            if (lfaConfig.calibration_mode === 'smart_fiducial') {
+              lfaConfig.control_side = 'auto';
+            }
             if (lfaConfig.guide_orientation !== 'auto' && Number.isFinite(lfaConfig.test_offset_mm)) {
               lfaConfig.test_offset_mm = -Math.abs(lfaConfig.test_offset_mm);
+            }
+            // In SmartFiducial mode, the 4 corner fiducial boxes span ~74% of the 1x frame:
+            // switch view zoom to 1x so all 4 boxes fit inside the mobile viewport (and avoid coaxial flash glare).
+            if (lfaConfig.calibration_mode === 'smart_fiducial' && prevCal !== 'smart_fiducial') {
+              if (targetZoom > 1.01) {
+                targetZoom = 1.0;
+                updateZoomUI();
+                if (elStageZoomWrap) elStageZoomWrap.style.transform = '';
+                showCornerAlert('track', 'Smart Fiducial · 1× View', 1800);
+              }
+              if (camera && camRunning && camera.torchOn) {
+                torchWanted = false;
+                camera.setTorch(false).then(updateTorchUI).catch(() => {});
+              }
             }
             syncGuideForZoom();
             updateGuideButtonUI();
             if (stream && stream.ready) {
               await stream.updateConfig(lfaConfig);
-              if (lfaConfig.guide_orientation !== prevOrient) {
+              if (lfaConfig.guide_orientation !== prevOrient ||
+                  lfaConfig.calibration_mode !== prevCal ||
+                  lfaConfig.control_side !== prevCtrlSide) {
                 await stream.reset();
               }
             }
@@ -634,7 +673,8 @@
             const cellInfo = msg.startCell
               ? `${msg.startCell}${msg.nextCell && msg.nextCell !== msg.startCell ? '→' + msg.nextCell : ''}`
               : 'Sheet';
-            showCornerAlert('ok', `✓ Saved (${cellInfo})`, 2200);
+            const devPrefix = msg.deviceId ? `#${msg.deviceId} ` : '';
+            showCornerAlert('ok', `✓ Saved ${devPrefix}(${cellInfo})`, 2200);
           } else {
             const why = msg.reason ? ` (${msg.reason})` : '';
             showCornerAlert('warn', `Not inserted${why}`, 2600);

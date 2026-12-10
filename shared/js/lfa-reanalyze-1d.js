@@ -228,7 +228,7 @@
       test_offset_mm: -5.0,
       test_min_dist_mm: 3.5,
       test_beta_mode_t: 0.2,
-      test_search_sigma_mm: 1.0,
+      test_search_sigma_mm: 1.5,
       presmooth_w: 0
     }, params || {});
 
@@ -379,11 +379,28 @@
 
     let bestTIdx = clamp(Math.round(cIdx + expOff * ppm), zLo, zHi);
     let bestScore = -1;
-    for (let i = zLo + 1; i < zHi; i++) {
-      if (z3[i] >= z3[i - 1] && z3[i] >= z3[i + 1] && z3[i] > 2.0) {
-        const w = evalBetaPosWeight(xArr[i], expOff, dMin, modeT, p.test_search_sigma_mm);
-        const sc = z3[i] * w;
-        if (sc > bestScore) { bestScore = sc; bestTIdx = i; }
+    if (p.local_bg_mode === 'warrick' && wAuc >= 5 && zHi > zLo + 2) {
+      // Unified Pure-Warrick candidate discovery matching C++ lfa_computer.cpp:
+      // rank every valid Warrick peak in [dMin, dMax] by local chord prominence * W_Beta(d).
+      const stLo = Math.max(0, zLo - halfW);
+      const stHi = Math.min(L - wAuc, zHi - halfW);
+      for (let st = stLo; st <= stHi; st++) {
+        const wp = evalWindowAUC(z3, st, wAuc, true, 1e-4);
+        if (!wp || wp.peakIndex < zLo || wp.peakIndex > zHi) continue;
+        const prom = Math.max(0, wp.peakMax - wp.chordAtPeak);
+        if (!(prom > 0)) continue;
+        const w = evalBetaPosWeight(xArr[wp.peakIndex], expOff, dMin, modeT, p.test_search_sigma_mm);
+        const sc = prom * w;
+        if (sc > bestScore) { bestScore = sc; bestTIdx = wp.peakIndex; }
+      }
+    }
+    if (bestScore < 0) {
+      for (let i = zLo + 1; i < zHi; i++) {
+        if (z3[i] >= z3[i - 1] && z3[i] >= z3[i + 1] && z3[i] > 0) {
+          const w = evalBetaPosWeight(xArr[i], expOff, dMin, modeT, p.test_search_sigma_mm);
+          const sc = z3[i] * w;
+          if (sc > bestScore) { bestScore = sc; bestTIdx = i; }
+        }
       }
     }
     const tMeas = quantifyAt(bestTIdx, false, zLo, zHi);

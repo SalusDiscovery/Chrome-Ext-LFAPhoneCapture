@@ -170,11 +170,16 @@ const HK = require('../shared/js/hotkey-util.js');
   const pcVecs = {};
   for (const [k, arr] of Object.entries(received.vectors)) pcVecs[k] = new Float32Array(arr);
 
-  const opts = { pxTestSide: 160, pxOtherSide: 50, vectorSource: 'smooth', seqNum: 1 };
+  const opts = { pxTestSide: 160, pxOtherSide: 50, vectorSource: 'smooth', seqNum: 1, deviceId: '0104' };
   const headers = FMT.buildHeaderColumns(received.packet, opts);
   const row = FMT.formatRowTsv(received.packet, pcVecs, opts);
   const markerIdx = headers.indexOf('Vector_Marker');
   const vecIdx = headers.indexOf('Profile_Vector');
+  assert.equal(headers.length, 33, 'Fixed single-line header must have 33 columns (incl. DeviceID)');
+  assert.equal(headers[6], 'DeviceID', 'DeviceID must sit immediately before CaptureID (index 6)');
+  assert.equal(headers[7], 'CaptureID', 'CaptureID must sit at index 7');
+  assert.equal(row.cols[6], '0104', 'Row DeviceID cell must preserve decoded barcode ID');
+  assert.equal(row.deviceId, '0104', 'row.deviceId must return decoded barcode ID');
   assert.equal(markerIdx, headers.length - 2, 'Constant header row must end with Vector_Marker, Profile_Vector');
   assert.equal(vecIdx, headers.length - 1, 'Profile_Vector must be immediately after Vector_Marker');
   assert.equal(row.cols[markerIdx], '*', 'Vector_Marker cell must be "*"');
@@ -191,9 +196,10 @@ const HK = require('../shared/js/hotkey-util.js');
   assert.ok(unpacked[actualTestPx] > 80, 'Control pixel 0 (at index Px_Test_Side inside Profile_Vector) must land directly on Control peak');
   assert.ok(parseFloat(row.cols[headers.indexOf('T_Peak')]) > 50, 'PC T_Peak must preserve strong test signal');
 
-  // Round-trip test 1: with header row (single-cell packed Profile_Vector)
+  // Round-trip test 1: with header row (single-cell packed Profile_Vector + DeviceID)
   const parsedWithHdr = FMT.parseSpreadsheetRow(headers, row.cols);
   assert.equal(parsedWithHdr.ok, true, 'parseSpreadsheetRow must succeed on single-cell packed row');
+  assert.equal(parsedWithHdr.deviceId, '0104', 'parseSpreadsheetRow must round-trip DeviceID');
   assert.ok(parsedWithHdr.pxCount > 100, `Expected >100 parsed pixels, got ${parsedWithHdr.pxCount}`);
   assert.ok(Math.abs(parsedWithHdr.packet.data.control.signal - received.packet.data.control.signal) < 0.2);
   assert.ok(Math.abs(parsedWithHdr.packet.data.lines[0].signal - received.packet.data.lines[0].signal) < 0.2);
@@ -289,6 +295,80 @@ const HK = require('../shared/js/hotkey-util.js');
   assert.ok(reanalyzed.packet.data.control.signal > 80);
   assert.ok(reanalyzed.packet.data.lines[0].signal > 50);
 
+  // Verify Portrait default puts Control BELOW Test (guide tick y > 0.5*H, C below T!)
+  {
+    const modP = await createFiaLfaModule();
+    const hP = modP._fia_lfa_create();
+    const pCfg = JSON.stringify({
+      registration_mode: 'guide_assisted',
+      guide_orientation: 'portrait',
+      calibration_mode: 'legacy',
+      control_side: 'auto',
+      local_bg_mode: 'warrick',
+      rolling_frames: 1,
+      test_search_sigma_mm: 1.5,
+      min_peak_mad_mult: 0.0
+    });
+    const pCfgPtr = modP._fia_alloc(pCfg.length + 1);
+    modP.stringToUTF8(pCfg, pCfgPtr, pCfg.length + 1);
+    assert.equal(modP._fia_configure(hP, pCfgPtr), 1);
+    modP._fia_free(pCfgPtr);
+
+    const PW = 480, PH = 640;
+    const pRgba = new Uint8Array(PW * PH * 4);
+    const ctrlY = Math.round(0.65 * (PH - 1)); // ~415 (BELOW center)
+    const testY = ctrlY - 84;                  // ~331 (ABOVE Control)
+    for (let y = 0; y < PH; y++) {
+      for (let x = 0; x < PW; x++) {
+        const i = (y * PW + x) * 4;
+        let r = 35, g = 40, b = 45;
+        if (x >= 205 && x <= 275 && y >= 104 && y <= 474) {
+          r = 242; g = 242; b = 240;
+          const cInk = Math.exp(-0.5 * ((y - ctrlY) / 5.0) ** 2);
+          const tInk = 0.65 * Math.exp(-0.5 * ((y - testY) / 5.2) ** 2);
+          const ink = Math.max(cInk, tInk);
+          r = Math.round(r - ink * 45);
+          g = Math.round(g - ink * 185);
+          b = Math.round(b - ink * 70);
+        }
+        pRgba[i] = r; pRgba[i + 1] = g; pRgba[i + 2] = b; pRgba[i + 3] = 255;
+      }
+    }
+    const pImgPtr = modP._fia_alloc(pRgba.length);
+    modP.HEAPU8.set(pRgba, pImgPtr);
+    const pJsonPtr = modP._fia_compute_rgba(hP, pImgPtr, PW, PH, 1, 100.0, 0, 256);
+    const pPkt = JSON.parse(modP.UTF8ToString(pJsonPtr));
+    modP._fia_free(pImgPtr);
+    modP._fia_destroy(hP);
+
+    const tickOv = pPkt.overlays.find((o) => o.role === 'guide_tick');
+    const cOv = pPkt.overlays.find((o) => o.role === 'control_line');
+    const tOv = pPkt.overlays.find((o) => o.role === 'test_line');
+    assert.ok(tickOv && tickOv.coords[1] > 0.55 * PH, `Portrait Control tick must be BELOW center, got y=${tickOv?.coords[1]}`);
+    assert.ok(cOv && tOv && cOv.coords[1] > tOv.coords[1] + 50, `Portrait Control (${cOv?.coords[1]}) must be BELOW Test (${tOv?.coords[1]})`);
+  }
+
+  // Verify Preset Manager + Smart Fiducial Cassette preset round-trip!
+  {
+    const PM = require('../shared/js/preset-manager.js');
+    const idx = JSON.parse(fs.readFileSync(path.join(ROOT, 'presets/index.json'), 'utf8'));
+    assert.ok(idx.presets.some((p) => p.id === 'smart-fiducial-cassette'), 'presets/index.json must include smart-fiducial-cassette');
+    for (const p of idx.presets) {
+      const raw = fs.readFileSync(path.join(ROOT, 'presets', p.file), 'utf8');
+      const parsed = PM.parsePresetJson(raw, p.name);
+      assert.equal(parsed.settings.lfaConfig.test_search_sigma_mm, 1.5, `${p.file} must use test_search_sigma_mm=1.5`);
+      assert.equal(parsed.settings.lfaConfig.min_peak_mad_mult, 0.0, `${p.file} must use min_peak_mad_mult=0.0`);
+    }
+    const sfRaw = fs.readFileSync(path.join(ROOT, 'presets/smart-fiducial-cassette.json'), 'utf8');
+    const sfParsed = PM.parsePresetJson(sfRaw, 'Smart Fiducial Cassette');
+    const st = { lfaConfig: {} };
+    PM.applyPresetToState(st, sfParsed);
+    assert.equal(st.lfaConfig.calibration_mode, 'smart_fiducial');
+    assert.equal(st.lfaConfig.control_side, 'auto');
+    assert.equal(st.lfaConfig.strip_length_mm, 11.4);
+    assert.equal(st.lfaConfig.fiducial_rect_l_mm, 25.0);
+  }
+
   assert.equal(HK.matchesHotkey({ code: 'Space', key: ' ', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, HK.DEFAULT_HOTKEY), true);
-  console.log(`[PASS] Chrome-Ext-LFAPhoneCapture full suite passed! (QR v${QR.encodeMatrix('https://example.com/?r=fia-1234567890abcdef#k=1234567890123456789012').version}, AES-GCM E2E OK, Phone WASM -> P2P -> PC TSV: C=${received.packet.data.control.signal.toFixed(1)}, T_A=${received.packet.data.lines[0].signal.toFixed(1)}, cols=${row.cols.length})`);
+  console.log(`[PASS] Chrome-Ext-LFAPhoneCapture full suite passed! (QR v${QR.encodeMatrix('https://example.com/?r=fia-1234567890abcdef#k=1234567890123456789012').version}, AES-GCM E2E OK, Portrait C-below-T OK, SmartFiducial preset OK, Phone WASM -> P2P -> PC TSV: C=${received.packet.data.control.signal.toFixed(1)}, T_A=${received.packet.data.lines[0].signal.toFixed(1)}, cols=${row.cols.length})`);
 }

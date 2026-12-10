@@ -48,7 +48,7 @@
         <button id="btnRemoteCapture" type="button" class="btn btn-capture" title="Trigger capture on paired phone (Shortcut: Shift+Space)" disabled>
           Remote Capture
         </button>
-        <button id="btnCopyHeader" type="button" class="btn btn-plot" title="Copy the 32-column constant header row (ending at Vector_Marker, Profile_Vector) to paste into Row 1">
+        <button id="btnCopyHeader" type="button" class="btn btn-plot" title="Copy the 33-column constant header row (incl. DeviceID, ending at Vector_Marker, Profile_Vector) to paste into Row 1">
           Copy Header
         </button>
       </div>
@@ -220,7 +220,7 @@
           <input id="inPxOtherSide" class="num-input" type="number" min="5" max="1000" step="5" value="50" />
         </div>
         <div class="setting-row">
-          <span id="colCountLabel" class="setting-lbl muted-xs">32 cols (≤211 px in Profile_Vector)</span>
+          <span id="colCountLabel" class="setting-lbl muted-xs">33 cols (≤211 px in Profile_Vector)</span>
           <button id="btnRearmSpan" type="button" class="btn btn-sm">Re-Check Span</button>
         </div>
       </div>
@@ -231,9 +231,34 @@
         <div class="setting-row">
           <span class="setting-lbl">Viewfinder guide</span>
           <select id="selGuide">
-            <option value="portrait" selected>Portrait (Search Down)</option>
-            <option value="landscape">Landscape (Search Left)</option>
+            <option value="portrait" selected>Portrait (C below T)</option>
+            <option value="landscape">Landscape (C on Right)</option>
             <option value="auto">Auto (Unguided)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Calibration mode</span>
+          <select id="selCalibration">
+            <option value="legacy" selected>Legacy (sRGB)</option>
+            <option value="linear_srgb">Linear sRGB (Fiducial-Free)</option>
+            <option value="smart_fiducial">Calibrated (Smart Fiducial)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Control line side</span>
+          <select id="selControlSide">
+            <option value="auto" selected>Auto (Right / Portrait Bottom)</option>
+            <option value="bottom">Bottom (Portrait)</option>
+            <option value="top">Top (Portrait)</option>
+            <option value="right">Right (Landscape)</option>
+            <option value="left">Left (Landscape)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Hydration state</span>
+          <select id="selHydration">
+            <option value="wet" selected>Wet (Standard Read Time)</option>
+            <option value="dry">Dry (Dried Strip Curve)</option>
           </select>
         </div>
         <div class="setting-row">
@@ -261,15 +286,39 @@
         </div>
         <div class="setting-row">
           <span class="setting-lbl">Test search SD (mm)</span>
-          <input id="inTestSigma" class="num-input" type="number" min="0.25" max="10" step="0.25" value="1.0" />
+          <input id="inTestSigma" class="num-input" type="number" min="0.25" max="10" step="0.25" value="1.5" />
         </div>
         <div class="setting-row">
           <span class="setting-lbl">Magenta ratio penalty (p)</span>
           <input id="inMagentaPenalty" class="num-input" type="number" min="0" max="8" step="0.5" value="2.0" />
         </div>
         <div class="setting-row">
-          <span class="setting-lbl">Peak noise floor (×MAD)</span>
-          <input id="inMadMult" class="num-input" type="number" min="1" max="15" step="0.5" value="3.5" />
+          <span class="setting-lbl">Peak pull floor (×MAD, 0=Off)</span>
+          <input id="inMadMult" class="num-input" type="number" min="0" max="15" step="0.5" value="0" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Strip window length (mm)</span>
+          <input id="inStripLengthMm" class="num-input" type="number" min="8.0" max="40.0" step="0.2" value="26.0" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Strip width (mm)</span>
+          <input id="inStripWidthMm" class="num-input" type="number" min="2.0" max="10.0" step="0.1" value="4.5" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Control guess norm X</span>
+          <input id="inControlGuessX" class="num-input" type="number" min="0.15" max="0.95" step="0.01" value="0.66" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Fiducial grid L (mm)</span>
+          <input id="inFidRectL" class="num-input" type="number" min="8.0" max="80.0" step="0.5" value="25.0" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Fiducial grid W (mm)</span>
+          <input id="inFidRectW" class="num-input" type="number" min="8.0" max="60.0" step="0.5" value="23.0" />
+        </div>
+        <div class="setting-row">
+          <span class="setting-lbl">Fiducial square (mm)</span>
+          <input id="inFidSquare" class="num-input" type="number" min="3.0" max="14.0" step="0.5" value="6.0" />
         </div>
       </div>
 

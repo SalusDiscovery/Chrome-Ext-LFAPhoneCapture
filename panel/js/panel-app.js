@@ -111,6 +111,9 @@
   const elBtnRearmSpan = $('btnRearmSpan');
 
   const elSelGuide = $('selGuide');
+  const elSelCalibration = $('selCalibration');
+  const elSelControlSide = $('selControlSide');
+  const elSelHydration = $('selHydration');
   const elSelConjugate = $('selConjugate');
   const elInProfileWidthRatio = $('inProfileWidthRatio');
   const elInTestOffset = $('inTestOffset');
@@ -119,6 +122,12 @@
   const elInTestSigma = $('inTestSigma');
   const elInMagentaPenalty = $('inMagentaPenalty');
   const elInMadMult = $('inMadMult');
+  const elInStripLengthMm = $('inStripLengthMm');
+  const elInStripWidthMm = $('inStripWidthMm');
+  const elInControlGuessX = $('inControlGuessX');
+  const elInFidRectL = $('inFidRectL');
+  const elInFidRectW = $('inFidRectW');
+  const elInFidSquare = $('inFidSquare');
 
   const elSelRollingN = $('selRollingN');
   const elSelEsd = $('selEsd');
@@ -170,6 +179,17 @@
     lfaConfig: {
       registration_mode: 'guide_assisted',
       guide_orientation: 'portrait',
+      calibration_mode: 'legacy',
+      control_side: 'auto',
+      hydration_state: 'wet',
+      strip_length_mm: 26.0,
+      strip_width_mm: 4.5,
+      control_guess_norm_x: 0.66,
+      fiducial_rect_l_mm: 25.0,
+      fiducial_rect_w_mm: 23.0,
+      fiducial_square_mm: 6.0,
+      fiducial_offset_l_mm: 0.0,
+      fiducial_offset_w_mm: 0.0,
       channel: 'G',
       conjugate_color: 'magenta',
       profile_width_ratio: 0.6,
@@ -187,9 +207,9 @@
       test_min_dist_mm: 3.5,
       test_beta_mode_t: 0.2,
       test_use_beta: true,
-      test_search_sigma_mm: 1.0,
+      test_search_sigma_mm: 1.5,
       magenta_ratio_penalty: 2.0,
-      min_peak_mad_mult: 3.5,
+      min_peak_mad_mult: 0.0,
       lock_max_ctrl_rel_dev: 0.06,
       lock_max_culled_outliers: 2,
       lock_require_zero_outliers: false,
@@ -314,7 +334,7 @@
         if (typeof s.chime === 'boolean') state.chime = s.chime;
         if (s.lfaConfig) {
           Object.assign(state.lfaConfig, s.lfaConfig);
-          if (state.lfaConfig.test_search_sigma_mm === 3.15) state.lfaConfig.test_search_sigma_mm = 1.0;
+          if (state.lfaConfig.test_search_sigma_mm === 3.15) state.lfaConfig.test_search_sigma_mm = 1.5;
           if (state.lfaConfig.test_offset_mm === -5.5) state.lfaConfig.test_offset_mm = -5.0;
           if (state.lfaConfig.lock_max_ctrl_rel_dev === 0.03) state.lfaConfig.lock_max_ctrl_rel_dev = 0.06;
           if (s.lfaConfig.lock_max_culled_outliers === undefined) {
@@ -534,6 +554,20 @@
     elHotkeyPreset.value = preset ? preset.id : 'custom';
   }
 
+  function syncControlSideUI() {
+    if (!elSelControlSide) return;
+    const isCalibrated = state.lfaConfig.calibration_mode === 'smart_fiducial';
+    if (isCalibrated) {
+      elSelControlSide.value = 'auto';
+      elSelControlSide.disabled = true;
+      elSelControlSide.title = 'Auto-disabled in Calibrated (Smart Fiducial) mode: fiducial marks determine orientation';
+    } else {
+      elSelControlSide.disabled = false;
+      elSelControlSide.value = state.lfaConfig.control_side || 'auto';
+      elSelControlSide.title = '';
+    }
+  }
+
   function syncInputsFromState() {
     elChkAutoInsert.checked = state.autoInsertSheets;
     elChkAutoAdvance.checked = state.autoAdvanceRow;
@@ -547,6 +581,9 @@
 
     const c = state.lfaConfig;
     elSelGuide.value = c.guide_orientation;
+    if (elSelCalibration) elSelCalibration.value = c.calibration_mode || 'legacy';
+    syncControlSideUI();
+    if (elSelHydration) elSelHydration.value = c.hydration_state || 'wet';
     elSelConjugate.value = c.conjugate_color;
     elInProfileWidthRatio.value = String(c.profile_width_ratio ?? 0.6);
     elInTestOffset.value = String(c.test_offset_mm);
@@ -554,7 +591,13 @@
     elInBetaModeT.value = String(c.test_beta_mode_t ?? 0.2);
     elInTestSigma.value = String(c.test_search_sigma_mm);
     elInMagentaPenalty.value = String(c.magenta_ratio_penalty ?? 2.0);
-    elInMadMult.value = String(c.min_peak_mad_mult);
+    elInMadMult.value = String(c.min_peak_mad_mult ?? 0);
+    if (elInStripLengthMm) elInStripLengthMm.value = String(c.strip_length_mm ?? 26.0);
+    if (elInStripWidthMm) elInStripWidthMm.value = String(c.strip_width_mm ?? 4.5);
+    if (elInControlGuessX) elInControlGuessX.value = String(c.control_guess_norm_x ?? 0.66);
+    if (elInFidRectL) elInFidRectL.value = String(c.fiducial_rect_l_mm ?? 25.0);
+    if (elInFidRectW) elInFidRectW.value = String(c.fiducial_rect_w_mm ?? 23.0);
+    if (elInFidSquare) elInFidSquare.value = String(c.fiducial_square_mm ?? 6.0);
 
     elSelRollingN.value = String(c.rolling_frames);
     elSelEsd.value = String(c.rolling_outlier_confidence);
@@ -774,7 +817,7 @@
     elCopiedEmpty.hidden = true;
     elCopiedBody.hidden = false;
 
-    elCopiedId.textContent = entry.id;
+    elCopiedId.textContent = entry.label || entry.id;
     elCopiedColInfo.textContent = entry.insertSummary || `${entry.colCount} cols · Ready to Cmd+V`;
 
     elKpiTPeak.textContent = fmtKpi(t.signal, 1);
@@ -814,7 +857,8 @@
     const shortStats = Number.isFinite(cVal)
       ? `T=${t ? t.signal.toFixed(1) : '—'}, C=${cVal.toFixed(1)}, T/C=${t ? t.ratio_to_control.toFixed(3) : '—'}`
       : 'Captured';
-    const toastMsg = `✓ Copied ${rowRes.captureId} (${shortStats}) — Press Cmd+V, ↓`;
+    const idLabel = rowRes.deviceId ? `#${rowRes.deviceId} (${rowRes.captureId})` : rowRes.captureId;
+    const toastMsg = `✓ Copied ${idLabel} (${shortStats}) — Press Cmd+V, ↓`;
 
     // Run Google Sheets auto-insert FIRST before touching the Side Panel clipboard so we NEVER
     // steal foreground Chrome focus away from the active Google Sheets tab mid-capture!
@@ -849,6 +893,7 @@
       link.send({
         type: 'capture_ack',
         captureId: rowRes.captureId,
+        deviceId: rowRes.deviceId || '',
         inserted: Boolean(insertRes.inserted),
         startCell: insertRes.startCell || '',
         nextCell: insertRes.nextCell || '',
@@ -875,6 +920,8 @@
 
     const entry = {
       id: rowRes.captureId,
+      deviceId: rowRes.deviceId || '',
+      label: idLabel,
       timestamp: rowRes.timestamp,
       packet,
       vectors,
@@ -990,7 +1037,8 @@
 
   function renderParsedSheetPlot(parsed, sourceLabel, isReanalyzed) {
     lastPlottedSheet = { parsed, sourceLabel };
-    elSheetPlotTitle.textContent = `${sourceLabel} · ${parsed.captureId}${isReanalyzed ? ' (Re-analyzed)' : ''}`;
+    const rowIdLbl = parsed.deviceId ? `#${parsed.deviceId} · ${parsed.captureId}` : parsed.captureId;
+    elSheetPlotTitle.textContent = `${sourceLabel} · ${rowIdLbl}${isReanalyzed ? ' (Re-analyzed)' : ''}`;
     const t = parsed.packet?.data?.lines?.[0];
     const c = parsed.packet?.data?.control;
     const winPx = parsed.peakWindowPx || parsed.packet?.data?.quality?.peak_window_px || 0;
@@ -1036,7 +1084,7 @@
       return { handled: false, plotted: false, reason, error: resp && resp.error };
     }
 
-    const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|CaptureID|Vector_Marker|Profile_Vector)$/i.test(String(cell || '').trim()));
+    const looksHeader = (r) => r.some((cell) => /^(T_Peak|C_Peak|px_0|DeviceID|CaptureID|Vector_Marker|Profile_Vector)$/i.test(String(cell || '').trim()));
     let headerCols = null;
     let rowCols = null;
     if (Array.isArray(resp.rowCols)) {
@@ -1399,6 +1447,18 @@
     const c = state.lfaConfig;
     c.guide_orientation = elSelGuide.value;
     c.registration_mode = elSelGuide.value === 'auto' ? 'auto_strip' : 'guide_assisted';
+    if (elSelCalibration) {
+      c.calibration_mode = elSelCalibration.value;
+      if (c.calibration_mode === 'smart_fiducial') {
+        c.control_side = 'auto';
+      } else if (elSelControlSide) {
+        c.control_side = elSelControlSide.value;
+      }
+      syncControlSideUI();
+    } else if (elSelControlSide) {
+      c.control_side = elSelControlSide.value;
+    }
+    if (elSelHydration) c.hydration_state = elSelHydration.value;
     c.conjugate_color = elSelConjugate.value;
     const pwr = parseFloat(elInProfileWidthRatio.value);
     if (Number.isFinite(pwr) && pwr >= 0.05 && pwr <= 1.0) {
@@ -1419,7 +1479,32 @@
     const mPen = parseFloat(elInMagentaPenalty.value);
     if (Number.isFinite(mPen) && mPen >= 0) c.magenta_ratio_penalty = mPen;
     const mad = parseFloat(elInMadMult.value);
-    if (Number.isFinite(mad) && mad > 0) c.min_peak_mad_mult = mad;
+    if (Number.isFinite(mad) && mad >= 0) c.min_peak_mad_mult = mad;
+
+    if (elInStripLengthMm) {
+      const v = parseFloat(elInStripLengthMm.value);
+      if (Number.isFinite(v) && v >= 6.0) c.strip_length_mm = v;
+    }
+    if (elInStripWidthMm) {
+      const v = parseFloat(elInStripWidthMm.value);
+      if (Number.isFinite(v) && v >= 1.5) c.strip_width_mm = v;
+    }
+    if (elInControlGuessX) {
+      const v = parseFloat(elInControlGuessX.value);
+      if (Number.isFinite(v) && v >= 0.1 && v <= 0.95) c.control_guess_norm_x = v;
+    }
+    if (elInFidRectL) {
+      const v = parseFloat(elInFidRectL.value);
+      if (Number.isFinite(v) && v >= 6.0) c.fiducial_rect_l_mm = v;
+    }
+    if (elInFidRectW) {
+      const v = parseFloat(elInFidRectW.value);
+      if (Number.isFinite(v) && v >= 6.0) c.fiducial_rect_w_mm = v;
+    }
+    if (elInFidSquare) {
+      const v = parseFloat(elInFidSquare.value);
+      if (Number.isFinite(v) && v >= 2.0) c.fiducial_square_mm = v;
+    }
 
     c.rolling_frames = parseInt(elSelRollingN.value, 10) || 9;
     c.rolling_outlier_confidence = parseFloat(elSelEsd.value) || 0;
@@ -1450,13 +1535,16 @@
     pushConfigToPhone();
   };
   for (const el of [
-    elSelGuide, elSelConjugate, elInProfileWidthRatio, elInTestOffset, elInTestMinDist, elInBetaModeT,
+    elSelGuide, elSelCalibration, elSelControlSide, elSelHydration,
+    elSelConjugate, elInProfileWidthRatio, elInTestOffset, elInTestMinDist, elInBetaModeT,
     elInTestSigma, elInMagentaPenalty, elInMadMult,
+    elInStripLengthMm, elInStripWidthMm, elInControlGuessX,
+    elInFidRectL, elInFidRectW, elInFidSquare,
     elSelLocalBg, elInAlsLambda, elInAlsLogP, elInLocalLambda, elInPeakSmooth,
     elChkAdaptiveWin, elInAdaptiveGainPct, elInPeakWinMult,
     elSelRollingN, elSelEsd, elInLockDevPct, elInLockMaxCulled
   ]) {
-    el.addEventListener('change', onLfaChange);
+    if (el) el.addEventListener('change', onLfaChange);
   }
 
   // Category 5: Connection & Session
