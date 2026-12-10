@@ -71,13 +71,13 @@
       <details id="reanalyzeBox" class="reanalyze-box">
         <summary>Tune Background, Peak &amp; Shoulder Parameters <span id="reanalyzeWinBadge" class="muted-xs"></span></summary>
         <div class="reanalyze-grid">
-          <label class="re-field"><span>ALS λ Factor</span><input id="reAlsLambda" type="number" min="0.5" max="80" step="0.5" value="8.0" /></label>
-          <label class="re-field"><span>ALS log10(p)</span><input id="reAlsLogP" type="number" min="-8" max="-1" step="0.5" value="-5.5" /></label>
-          <label class="re-field"><span>Local ALS ×</span><input id="reLocalLambda" type="number" min="0.25" max="20" step="0.25" value="2.0" /></label>
-          <label class="re-field"><span>Smooth (×sw)</span><input id="rePeakSmooth" type="number" min="0" max="1.5" step="0.05" value="0.35" /></label>
-          <label class="re-field re-check"><span>Adaptive Window</span><input id="reAdaptiveWin" type="checkbox" checked /></label>
-          <label class="re-field"><span>Knee Gain (%)</span><input id="reGainPct" type="number" min="0.5" max="25" step="0.5" value="5.5" /></label>
-          <label class="re-field"><span>Fixed Win (×sw)</span><input id="rePeakWinMult" type="number" min="1.0" max="6.5" step="0.2" value="3.2" /></label>
+          <label class="re-field" title="Step-1 Global ALS baseline smoothness multiplier (lambda = stripe_width_px × factor). Higher values make the global membrane baseline stiffer so broad bands are not clipped; lower values track steeper lighting gradients."><span>ALS λ Factor</span><input id="reAlsLambda" type="number" min="0.5" max="80" step="0.5" value="8.0" /></label>
+          <label class="re-field" title="Base-10 log of the ALS asymmetry weight p (default -5.5 -> p = 3.16e-6). Smaller/more negative values force the baseline strictly underneath peaks so positive signal is never eaten into by the baseline fit."><span>ALS log10(p)</span><input id="reAlsLogP" type="number" min="-8" max="-1" step="0.5" value="-5.5" /></label>
+          <label class="re-field" title="Step-2 localized shoulder ALS stiffness multiplier relative to Global ALS (local_lambda = global_lambda × mult). Fits a clean local baseline under each individual peak's shoulders to remove residual background tilt."><span>Local ALS ×</span><input id="reLocalLambda" type="number" min="0.25" max="20" step="0.25" value="2.0" /></label>
+          <label class="re-field" title="Local Gaussian peak-averaging width in multiples of nominal stripe width (default 0.35 × 0.9 mm). Reduces single-pixel CMOS noise before peak & AUC measurement without broadening the line."><span>Smooth (×sw)</span><input id="rePeakSmooth" type="number" min="0" max="1.5" step="0.05" value="0.35" /></label>
+          <label class="re-field re-check" title="Automatically expands the Warrick shoulder window on the Control peak until the marginal AUC gain per pixel falls below Knee Gain (%), then reuses that exact physical width on the Test peak."><span>Adaptive Window</span><input id="reAdaptiveWin" type="checkbox" checked /></label>
+          <label class="re-field" title="Stopping criterion for Adaptive Window optimization on the Control line: stops widening when (dAUC / dw) / C_Peak <= this % threshold (default 5.5%). Lower values capture wider tails; higher values keep tighter shoulders."><span>Knee Gain (%)</span><input id="reGainPct" type="number" min="0.5" max="25" step="0.5" value="5.5" /></label>
+          <label class="re-field" title="Fixed Warrick shoulder integration window width in multiples of stripe width when Adaptive Window is turned off (default 3.2 × sw)."><span>Fixed Win (×sw)</span><input id="rePeakWinMult" type="number" min="1.0" max="6.5" step="0.2" value="3.2" /></label>
         </div>
         <div class="reanalyze-actions">
           <button id="btnApplyReanalyzeToPhone" type="button" class="btn btn-sm btn-plot">Apply to Phone</button>
@@ -148,7 +148,7 @@
       <!-- Category 0: Assay Presets (Version-Controlled JSON) -->
       <div class="settings-cat">
         <div class="cat-title">Assay Presets (Repo JSON &amp; Local Persistence)</div>
-        <div class="setting-row">
+        <div class="setting-row" title="Selects a version-controlled JSON assay preset from presets/ (e.g., Standard LFA, Narrow Dipstick, Broad Cassette, or Smart Fiducial Cassette 33×35 mm) and pushes all analysis parameters live to the paired phone.">
           <span class="setting-lbl">Active preset</span>
           <select id="selPreset">
             <option value="default-lfa">Default LFA (Standard)</option>
@@ -168,23 +168,23 @@
       <!-- Category 1: Capture & Hotkey -->
       <div class="settings-cat">
         <div class="cat-title">Capture &amp; Quick-Key</div>
-        <label class="setting-row">
+        <label class="setting-row" title="When enabled, each phone capture is automatically pasted directly into the active Google Sheets cell (in addition to copying to the OS clipboard).">
           <span class="setting-lbl">Auto-insert row into Google Sheets</span>
           <input id="chkAutoInsert" type="checkbox" checked />
         </label>
-        <label class="setting-row">
+        <label class="setting-row" title="Automatically moves the Google Sheets cursor down one row (ArrowDown) immediately after inserting a captured row so consecutive strips stack vertically.">
           <span class="setting-lbl">Auto-advance to next row (↓)</span>
           <input id="chkAutoAdvance" type="checkbox" checked />
         </label>
-        <label class="setting-row">
+        <label class="setting-row" title="Blocks capture until the rolling N-frame buffer achieves LOCKED stability (low Control CV, no glare/clipping warning, and culled outliers within limit). Uncheck to allow capturing during TRACKING.">
           <span class="setting-lbl">Require LOCKED before capture</span>
           <input id="chkRequireLocked" type="checkbox" checked />
         </label>
-        <label class="setting-row">
+        <label class="setting-row" title="Plays a two-tone confirmation chime on the PC when a capture lands in Google Sheets / clipboard, or a low alert tone if capture was rejected.">
           <span class="setting-lbl">Audio confirmation chime</span>
           <input id="chkChime" type="checkbox" checked />
         </label>
-        <div class="setting-row">
+        <div class="setting-row" title="Global keyboard shortcut (active while focused in Google Sheets or Excel Web, ignored while editing a cell) that remotely triggers a capture on the paired phone.">
           <span class="setting-lbl">Remote capture quick-key</span>
           <div class="inline-ctrl">
             <select id="hotkeyPresetSelect">
@@ -203,7 +203,7 @@
       <!-- Category 2: Spreadsheet & Clipboard Output -->
       <div class="settings-cat">
         <div class="cat-title">Spreadsheet &amp; Clipboard Output</div>
-        <div class="setting-row">
+        <div class="setting-row" title="Selects which 1D strip profile vector is serialized into the Profile_Vector spreadsheet cell: smooth (Gaussian peak-averaged Step-1 ALS signal), sig_rel (raw Step-1 ALS baseline-subtracted signal), or raw (inverted channel intensity before ALS).">
           <span class="setting-lbl">Raw profile signal</span>
           <select id="selVectorSource">
             <option value="smooth" selected>smooth (Peak Avg)</option>
@@ -211,15 +211,15 @@
             <option value="raw">raw (Inverted Green)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Maximum number of canonical pixels exported on the Test-line side of Control (negative x_mm) inside Profile_Vector. At 24 px/mm, 160 px covers 6.67 mm past Control (clipped automatically to available strip length with no blank padding).">
           <span class="setting-lbl">Max test-side span (px from C)</span>
           <input id="inPxTestSide" class="num-input" type="number" min="10" max="1500" step="10" value="160" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Maximum number of canonical pixels exported on the opposite side of Control (positive x_mm) inside Profile_Vector. 50 px covers ~2.1 mm past Control's outer shoulder.">
           <span class="setting-lbl">Max opposite-side span (px from C)</span>
           <input id="inPxOtherSide" class="num-input" type="number" min="5" max="1000" step="5" value="50" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Every row uses a constant 33-column layout (ending with Vector_Marker='*' and JSON-packed Profile_Vector) for clean R read.table()/fread() import. Click Re-Check Span to re-run the automatic zoom span advisor on your next capture.">
           <span id="colCountLabel" class="setting-lbl muted-xs">33 cols (≤211 px in Profile_Vector)</span>
           <button id="btnRearmSpan" type="button" class="btn btn-sm">Re-Check Span</button>
         </div>
@@ -228,7 +228,7 @@
       <!-- Category 3: LFA Detection & Guide (Synced Live to Phone) -->
       <div class="settings-cat">
         <div class="cat-title">LFA Detection &amp; Guide (Synced Live)</div>
-        <div class="setting-row">
+        <div class="setting-row" title="Sets the viewfinder guide axis and strip orientation prior: Portrait (vertical strip, Control below Test by default), Landscape (horizontal strip, Control on Right), or Auto (unguided full-frame strip search).">
           <span class="setting-lbl">Viewfinder guide</span>
           <select id="selGuide">
             <option value="portrait" selected>Portrait (C below T)</option>
@@ -236,7 +236,7 @@
             <option value="auto">Auto (Unguided)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Colorimetric quantification pipeline: Legacy (sRGB green drop), Linear sRGB (IEC 61966-2-1 gamma linearization, fiducial-free), or Calibrated Smart Fiducial (detects the 4 printed 2-ink corner fiducials for homography, per-frame PCHIP CRF + 3x3 CCM linearization, glare/consistency gating, and Code 128C DeviceID decoding).">
           <span class="setting-lbl">Calibration mode</span>
           <select id="selCalibration">
             <option value="legacy" selected>Legacy (sRGB)</option>
@@ -244,7 +244,7 @@
             <option value="smart_fiducial">Calibrated (Smart Fiducial)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Which end of the strip holds the Control (C) line relative to the Test (T) line. Auto defaults to Bottom in Portrait and Right in Landscape. Automatically disabled in Smart Fiducial mode because the 4 corner fiducials (3 Red + 1 Gray BR anchor) resolve orientation automatically.">
           <span class="setting-lbl">Control line side</span>
           <select id="selControlSide">
             <option value="auto" selected>Auto (Right / Portrait Bottom)</option>
@@ -254,69 +254,85 @@
             <option value="left">Left (Landscape)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Records whether the nitrocellulose membrane is being read Wet (at standard assay read time) or Dry (after drying) so downstream lot calibration curves select the matching wet or dry standard curve.">
           <span class="setting-lbl">Hydration state</span>
           <select id="selHydration">
             <option value="wet" selected>Wet (Standard Read Time)</option>
             <option value="dry">Dry (Dried Strip Curve)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Controls chromatic filtering during Control and Test line detection: Magenta / Red / Gold favors green-absorbing dyes (NanoAct Red, colloidal gold, pink/purple latex) and suppresses black ink/gray shadows; Any disables color preference for black carbon or blue latex lines.">
           <span class="setting-lbl">Conjugate color</span>
           <select id="selConjugate">
             <option value="magenta" selected>Magenta / Red / Gold</option>
             <option value="any">Any (incl. Black/Blue)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Hard horizontal/perpendicular half-width of the elliptical Control-line search ROI around the guide centerline (fraction of visible viewport width; automatically scaled by phone view zoom). Lower values (e.g. 0.06–0.09) keep detection strictly inside the strip window and prevent grabbing adjacent scorecard bars or T/C tick marks.">
+          <span class="setting-lbl">Control ROI horiz/perp (frac)</span>
+          <input id="inGuideRoiPerp" class="num-input" type="number" min="0.02" max="0.50" step="0.01" value="0.09" />
+        </div>
+        <div class="setting-row" title="Hard along-strip half-length of the elliptical Control-line search ROI around the blue Control guide tick (fraction of visible viewport height in Portrait or width in Landscape; automatically scaled by phone view zoom).">
+          <span class="setting-lbl">Control ROI along (frac)</span>
+          <input id="inGuideRoiAlong" class="num-input" type="number" min="0.04" max="0.50" step="0.01" value="0.20" />
+        </div>
+        <div class="setting-row" title="Spatial Gaussian proximity prior sigma around the Control guide mark (fraction of visible viewport min dimension; perpendicular sigma is 0.38× this value). Smaller values penalize off-center distractors like scorecard bars and tick marks much more aggressively.">
+          <span class="setting-lbl">Control guide pos SD (frac)</span>
+          <input id="inGuidePosSigma" class="num-input" type="number" min="0.015" max="0.30" step="0.005" value="0.065" />
+        </div>
+        <div class="setting-row" title="Single tightening multiplier (0.15–1.0) applied to BOTH the along-strip Control search radius and transverse strip-centerline refinement once the 4 Smart Fiducials lock upstream. Lowering this (e.g. 0.30–0.45) restricts strip/Control search tightly to the expected window center inside the sticker.">
+          <span class="setting-lbl">Fiducial ROI tighten ratio</span>
+          <input id="inFidRoiTighten" class="num-input" type="number" min="0.15" max="1.00" step="0.05" value="0.45" />
+        </div>
+        <div class="setting-row" title="Fraction of strip width averaged transversely to construct the 1D intensity profile (default 0.60 = central 60% of the strip). Excludes cassette edge shadows and bevel edges along the strip sides.">
           <span class="setting-lbl">Profile width ratio (×sw)</span>
           <input id="inProfileWidthRatio" class="num-input" type="number" min="0.10" max="0.85" step="0.05" value="0.60" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Expected distance of the Test line relative to the Control line in millimeters (negative = standard Test side of Control; e.g. -5.0 mm). Sets the peak mode (weight = 1.0) of the skewed Beta search prior.">
           <span class="setting-lbl">Test peak distance (mm)</span>
           <input id="inTestOffset" class="num-input" type="number" step="0.5" value="-5.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Minimum allowed distance from the Control line peak where the finite-support Beta Test-line search window begins (t = 0, weight = 0; default 3.5 mm). Prevents the Test search from ever creeping onto Control's shoulder.">
           <span class="setting-lbl">Beta min distance (mm)</span>
           <input id="inTestMinDist" class="num-input" type="number" min="1.0" max="10.0" step="0.25" value="3.5" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Normalized position t_mode in (0,1) of the expected Test peak inside the finite Beta search window. With min = 3.5 mm and Test = 5.0 mm, t_mode = 0.20 sets the outer window bound to 3.5 + (5.0 - 3.5)/0.20 = 11.0 mm (right-skewed to catch distant lines while staying clear of Control).">
           <span class="setting-lbl">Beta peak position (0–1)</span>
           <input id="inBetaModeT" class="num-input" type="number" min="0.05" max="0.80" step="0.05" value="0.2" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Positional prior standard deviation (mm) around the expected Test line location (sets Beta concentration k; default 1.5 mm -> k = 4.0). Wider values detect off-center Test lines (up to 8 mm from C) while still favoring peaks near 5.0 mm on true negatives.">
           <span class="setting-lbl">Test search SD (mm)</span>
           <input id="inTestSigma" class="num-input" type="number" min="0.25" max="10" step="0.25" value="1.5" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Exponent p applied to the white-balanced green-drop ratio discriminator (G/max(R,B)) during Test candidate scoring. Suppresses neutral gray cassette shadows (ratio ~ 1.0) relative to magenta/red conjugate lines (ratio < 1.0). Set 0 to disable.">
           <span class="setting-lbl">Magenta ratio penalty (p)</span>
           <input id="inMagentaPenalty" class="num-input" type="number" min="0" max="8" step="0.5" value="2.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Optional minimum amplitude floor (in multiples of background noise MAD) required to pull a Test peak. Default 0 (Off) preserves honest blank-membrane noise blips on true negatives (matching Python/R behavior) so negatives stay anchored near the guessed Test location instead of jumping.">
           <span class="setting-lbl">Peak pull floor (×MAD, 0=Off)</span>
           <input id="inMadMult" class="num-input" type="number" min="0" max="15" step="0.5" value="0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Physical length (mm) of the visible nitrocellulose strip window sampled into the 1D profile. Use 26.0 mm for open dipsticks, or 11.4 mm for the 8.5×12.0 mm recessed molded cassette window so dark bevel walls stay outside the 1D profile.">
           <span class="setting-lbl">Strip window length (mm)</span>
           <input id="inStripLengthMm" class="num-input" type="number" min="8.0" max="40.0" step="0.2" value="26.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Exact physical width (mm) of the nitrocellulose strip (4.5 mm standard bare strip, 5.0 mm cassette strip). Used to convert measured strip width in pixels into physical px/mm scale.">
           <span class="setting-lbl">Strip width (mm)</span>
           <input id="inStripWidthMm" class="num-input" type="number" min="2.0" max="10.0" step="0.1" value="4.5" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Expected normalized position (0..1) of the Control line along the sampled strip window length (0 = Test end, 1 = Control end). Use 0.66 for standard 26 mm strips, or 0.81 for the 11.4 mm recessed cassette window where Control sits +3.5 mm below window center.">
           <span class="setting-lbl">Control guess norm X</span>
           <input id="inControlGuessX" class="num-input" type="number" min="0.15" max="0.95" step="0.01" value="0.66" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Center-to-center distance (mm) between the top and bottom Smart Fiducial corner squares along the length (L) axis of the strip (25.0 mm on the 33×35 mm Portrait cassette sticker).">
           <span class="setting-lbl">Fiducial grid L (mm)</span>
           <input id="inFidRectL" class="num-input" type="number" min="8.0" max="80.0" step="0.5" value="25.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Center-to-center distance (mm) between the left and right Smart Fiducial corner squares across the width (W) axis of the strip (23.0 mm on the 33×35 mm Portrait cassette sticker).">
           <span class="setting-lbl">Fiducial grid W (mm)</span>
           <input id="inFidRectW" class="num-input" type="number" min="8.0" max="60.0" step="0.5" value="23.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Outer side length (mm) of each of the 4 printed Smart Fiducial corner squares containing the 2×2 calibration subsquares and 5° slanted MTF edge (6.0 mm on the 33×35 mm Portrait sticker).">
           <span class="setting-lbl">Fiducial square (mm)</span>
           <input id="inFidSquare" class="num-input" type="number" min="3.0" max="14.0" step="0.5" value="6.0" />
         </div>
@@ -325,38 +341,38 @@
       <!-- Category 4: Background, Peak & Shoulder Analysis (Synced Live) -->
       <div class="settings-cat">
         <div class="cat-title">Background, Peak &amp; Shoulder Analysis</div>
-        <div class="setting-row">
+        <div class="setting-row" title="Local peak quantification method after Step-1 Global ALS: Warrick (2-Step ALS) slides Control's adaptive shoulder window across the Beta region to rank candidates by chord prominence and integrates AUC down to the Step-2 local ALS baseline; ALS uses fixed local-window peak max & AUC.">
           <span class="setting-lbl">Quantification mode</span>
           <select id="selLocalBg">
             <option value="warrick" selected>Warrick (2-Step ALS)</option>
             <option value="als">ALS (2-Step Local)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Step-1 Global Asymmetric Least Squares (ALS) smoothness factor (lambda = stripe_width_px × factor, default 8.0). Removes broad illumination ramps across the membrane without dipping into Test or Control peaks.">
           <span class="setting-lbl">Global ALS λ factor</span>
           <input id="inAlsLambda" class="num-input" type="number" min="0.5" max="80" step="0.5" value="8.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Base-10 log of the ALS asymmetry parameter p (default -5.5 -> p = 3.16e-6). Strongly penalizes the baseline from rising above membrane noise so positive dye peaks stay completely above zero.">
           <span class="setting-lbl">Global ALS log10(p)</span>
           <input id="inAlsLogP" class="num-input" type="number" min="-8" max="-1" step="0.5" value="-5.5" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Step-2 localized shoulder ALS stiffness multiplier (local_lambda = global_lambda × mult, default 2.0). Fits a rigid local baseline across each peak's immediate shoulders before measuring final peak height and AUC.">
           <span class="setting-lbl">Local ALS stiffness (×)</span>
           <input id="inLocalLambda" class="num-input" type="number" min="0.25" max="20" step="0.25" value="2.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Gaussian smoothing kernel width applied to the baseline-subtracted 1D profile prior to peak measurement (in multiples of nominal 0.9 mm stripe width; default 0.35). Suppresses pixel-level noise while preserving narrow lines.">
           <span class="setting-lbl">Peak smoothing (×sw)</span>
           <input id="inPeakSmooth" class="num-input" type="number" min="0" max="1.5" step="0.05" value="0.35" />
         </div>
-        <label class="setting-row">
+        <label class="setting-row" title="Automatically determines the optimal Warrick shoulder window width on the Control peak by expanding until marginal AUC gain flattens out, then applies that exact same width to the Test peak for consistent T/C AUC ratios.">
           <span class="setting-lbl">Adaptive window width (Control knee)</span>
           <input id="chkAdaptiveWin" type="checkbox" checked />
         </label>
-        <div class="setting-row">
+        <div class="setting-row" title="Knee stopping threshold for Adaptive Window width optimization on Control: expansion stops when (dAUC / dw) / C_Peak drops below this percentage (default 5.5%).">
           <span class="setting-lbl">Adaptive AUC gain knee (%)</span>
           <input id="inAdaptiveGainPct" class="num-input" type="number" min="0.5" max="25" step="0.5" value="5.5" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Fixed Warrick shoulder window width in multiples of nominal stripe width (default 3.2 × sw) used when Adaptive Window is unchecked.">
           <span class="setting-lbl">Fixed shoulder window (×sw)</span>
           <input id="inPeakWinMult" class="num-input" type="number" min="1.0" max="6.5" step="0.2" value="3.2" />
         </div>
@@ -365,7 +381,7 @@
       <!-- Category 5: Rolling Filter & Lock Stability -->
       <div class="settings-cat">
         <div class="cat-title">Rolling Filter &amp; Lock Stability</div>
-        <div class="setting-row">
+        <div class="setting-row" title="Number of consecutive pose-registered live video frames averaged in the rolling buffer (default 9). Averages out CMOS noise and 50/60 Hz AC lighting flicker while improving LoD sensitivity by ~3×.">
           <span class="setting-lbl">Rolling frames (N)</span>
           <select id="selRollingN">
             <option value="1">1 (Single)</option>
@@ -378,7 +394,7 @@
             <option value="15">15</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Confidence level for Rosner's Generalized ESD outlier test across the rolling N-frame buffer. Automatically culls frames corrupted by transient hand shake, blur, or sudden glare flashes before averaging.">
           <span class="setting-lbl">Rosner ESD outlier filter</span>
           <select id="selEsd">
             <option value="0">Off</option>
@@ -386,28 +402,28 @@
             <option value="0.99" selected>0.99 (N≥7)</option>
           </select>
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Maximum allowed relative deviation (%) of the Control line peak across the rolling N frames to declare LOCKED stability (default 6.0%). Depends only on Control stability so true negative strips lock just as easily as positives.">
           <span class="setting-lbl">Lock max Control dev (%)</span>
           <input id="inLockDevPct" class="num-input" type="number" min="0.5" max="25" step="0.5" value="6.0" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Maximum number of outlier frames allowed to be culled by Rosner ESD while still maintaining LOCKED status (default 2).">
           <span class="setting-lbl">Lock max culled outliers</span>
           <input id="inLockMaxCulled" class="num-input" type="number" min="0" max="7" step="1" value="2" />
         </div>
       </div>
 
-      <!-- Category 5: Connection & Session -->
+      <!-- Category 6: Connection & Session -->
       <div class="settings-cat">
         <div class="cat-title">Connection &amp; Session</div>
-        <div class="setting-row-col">
+        <div class="setting-row-col" title="Base HTTPS URL encoded into the pairing QR code pointing to the hosted Phone Reader PWA (/docs on GitHub Pages).">
           <label class="setting-lbl" for="inPhoneUrl">Hosted Phone App URL (GitHub Pages /docs)</label>
           <input id="inPhoneUrl" type="url" value="https://salusdiscovery.github.io/Chrome-Ext-LFAPhoneCapture/" />
         </div>
-        <div class="setting-row-col">
+        <div class="setting-row-col" title="WebSocket signaling broker used for initial WebRTC handshake and encrypted AES-GCM relay fallback if local P2P Wi-Fi is blocked by a firewall.">
           <label class="setting-lbl" for="inSignalServer">Signaling Broker (MQTT WSS or ntfy, E2E AES-GCM)</label>
           <input id="inSignalServer" type="url" value="wss://broker.emqx.io:8084/mqtt" />
         </div>
-        <div class="setting-row">
+        <div class="setting-row" title="Open a local copy of the Phone Reader page in a desktop browser tab for testing without a phone, or clear the current session capture history.">
           <span class="setting-lbl">Session tools</span>
           <div class="inline-ctrl">
             <button id="btnOpenLocalSim" type="button" class="btn btn-sm">Local Test Tab</button>

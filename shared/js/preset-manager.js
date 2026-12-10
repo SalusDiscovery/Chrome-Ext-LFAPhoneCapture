@@ -23,6 +23,10 @@
   const LFA_KEYS = [
     'registration_mode',
     'guide_orientation',
+    'guide_roi_along_frac',
+    'guide_roi_perp_frac',
+    'guide_pos_sigma_frac',
+    'fiducial_roi_tighten_frac',
     'calibration_mode',
     'control_side',
     'hydration_state',

@@ -40,8 +40,8 @@
   let camera = null;
   let stream = null;
   let camRunning = false;
-  let targetZoom = 2.0; // Pure browser-side 2x pseudo-zoom (native 1x lens -> zero camera switching & zero clipping!)
-  let torchWanted = true; // Auto-enable rear camera light for consistent LFA illumination
+  let targetZoom = 2.0; // Pure browser-side 2x pseudo-zoom default (native 1x lens -> zero camera switching & zero clipping!)
+  let torchWanted = false; // Default NO camera light (ambient light avoids coaxial macro specular glare; tap Light to enable)
   let lastPacket = null;
   let lastVectors = null;
   let lastTelemetryMs = 0;
@@ -63,6 +63,11 @@
   const lfaConfig = {
     registration_mode: 'guide_assisted',
     guide_orientation: 'portrait',
+    guide_view_zoom: 2.0,
+    guide_roi_along_frac: 0.20,
+    guide_roi_perp_frac: 0.09,
+    guide_pos_sigma_frac: 0.065,
+    fiducial_roi_tighten_frac: 0.45,
     calibration_mode: 'legacy',
     control_side: 'auto',
     hydration_state: 'wet',
@@ -89,13 +94,11 @@
 
   function syncGuideForZoom() {
     const z = Math.max(1.0, Number(targetZoom) || 1.0);
-    // Map desired on-screen tick position (SCREEN_TICK_NORM) into full 1x sensor coordinates so the
-    // dot and stroke stay visually identical under CSS scale(z) while WASM sees the full uncropped 1x frame!
-    lfaConfig.guide_tick_norm = +(0.5 + (SCREEN_TICK_NORM - 0.5) / z).toFixed(4);
-    lfaConfig.guide_line_width = +(12.0 / z).toFixed(2);
-    lfaConfig.guide_tick_len_frac = +(0.16 / z).toFixed(4);
-    lfaConfig.guide_dot_radius = +(24.0 / z).toFixed(2);
-    lfaConfig.guide_pos_sigma_frac = +(0.075 / z).toFixed(4);
+    // Pass active CSS preview zoom factor into C++ `guide_view_zoom` so ALL guides (Legacy blue tick +
+    // perimeter AND SmartFiducial 4-corner boxes + Tier-1 hints) plus the elliptical Control ROI & sigma
+    // stay visually identical on screen across 2x / 3x / 1x while WASM processes the full 1x sensor frame!
+    lfaConfig.guide_view_zoom = +z.toFixed(3);
+    lfaConfig.guide_tick_norm = SCREEN_TICK_NORM;
   }
 
   function renderCornerMsg() {
@@ -632,15 +635,9 @@
             if (lfaConfig.guide_orientation !== 'auto' && Number.isFinite(lfaConfig.test_offset_mm)) {
               lfaConfig.test_offset_mm = -Math.abs(lfaConfig.test_offset_mm);
             }
-            // In SmartFiducial mode, the 4 corner fiducial boxes span ~74% of the 1x frame:
-            // switch view zoom to 1x so all 4 boxes fit inside the mobile viewport (and avoid coaxial flash glare).
+            // In SmartFiducial mode, keep user's active zoom (e.g. 2x default — C++ `guide_view_zoom` scales
+            // all 4 corner fiducial boxes cleanly!) and turn off coaxial torch if on to avoid macro glare.
             if (lfaConfig.calibration_mode === 'smart_fiducial' && prevCal !== 'smart_fiducial') {
-              if (targetZoom > 1.01) {
-                targetZoom = 1.0;
-                updateZoomUI();
-                if (elStageZoomWrap) elStageZoomWrap.style.transform = '';
-                showCornerAlert('track', 'Smart Fiducial · 1× View', 1800);
-              }
               if (camera && camRunning && camera.torchOn) {
                 torchWanted = false;
                 camera.setTorch(false).then(updateTorchUI).catch(() => {});

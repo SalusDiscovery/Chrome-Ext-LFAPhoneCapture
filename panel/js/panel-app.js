@@ -115,6 +115,10 @@
   const elSelControlSide = $('selControlSide');
   const elSelHydration = $('selHydration');
   const elSelConjugate = $('selConjugate');
+  const elInGuideRoiPerp = $('inGuideRoiPerp');
+  const elInGuideRoiAlong = $('inGuideRoiAlong');
+  const elInGuidePosSigma = $('inGuidePosSigma');
+  const elInFidRoiTighten = $('inFidRoiTighten');
   const elInProfileWidthRatio = $('inProfileWidthRatio');
   const elInTestOffset = $('inTestOffset');
   const elInTestMinDist = $('inTestMinDist');
@@ -179,6 +183,10 @@
     lfaConfig: {
       registration_mode: 'guide_assisted',
       guide_orientation: 'portrait',
+      guide_roi_along_frac: 0.20,
+      guide_roi_perp_frac: 0.09,
+      guide_pos_sigma_frac: 0.065,
+      fiducial_roi_tighten_frac: 0.45,
       calibration_mode: 'legacy',
       control_side: 'auto',
       hydration_state: 'wet',
@@ -585,6 +593,10 @@
     syncControlSideUI();
     if (elSelHydration) elSelHydration.value = c.hydration_state || 'wet';
     elSelConjugate.value = c.conjugate_color;
+    if (elInGuideRoiPerp) elInGuideRoiPerp.value = String(c.guide_roi_perp_frac ?? 0.09);
+    if (elInGuideRoiAlong) elInGuideRoiAlong.value = String(c.guide_roi_along_frac ?? 0.20);
+    if (elInGuidePosSigma) elInGuidePosSigma.value = String(c.guide_pos_sigma_frac ?? 0.065);
+    if (elInFidRoiTighten) elInFidRoiTighten.value = String(c.fiducial_roi_tighten_frac ?? 0.45);
     elInProfileWidthRatio.value = String(c.profile_width_ratio ?? 0.6);
     elInTestOffset.value = String(c.test_offset_mm);
     elInTestMinDist.value = String(c.test_min_dist_mm ?? 3.5);
@@ -1460,6 +1472,22 @@
     }
     if (elSelHydration) c.hydration_state = elSelHydration.value;
     c.conjugate_color = elSelConjugate.value;
+    if (elInGuideRoiPerp) {
+      const v = parseFloat(elInGuideRoiPerp.value);
+      if (Number.isFinite(v) && v >= 0.02 && v <= 0.60) c.guide_roi_perp_frac = v;
+    }
+    if (elInGuideRoiAlong) {
+      const v = parseFloat(elInGuideRoiAlong.value);
+      if (Number.isFinite(v) && v >= 0.04 && v <= 0.60) c.guide_roi_along_frac = v;
+    }
+    if (elInGuidePosSigma) {
+      const v = parseFloat(elInGuidePosSigma.value);
+      if (Number.isFinite(v) && v >= 0.015 && v <= 0.40) c.guide_pos_sigma_frac = v;
+    }
+    if (elInFidRoiTighten) {
+      const v = parseFloat(elInFidRoiTighten.value);
+      if (Number.isFinite(v) && v >= 0.15 && v <= 1.0) c.fiducial_roi_tighten_frac = v;
+    }
     const pwr = parseFloat(elInProfileWidthRatio.value);
     if (Number.isFinite(pwr) && pwr >= 0.05 && pwr <= 1.0) {
       c.profile_width_ratio = Math.max(0.10, Math.min(0.85, pwr));
@@ -1536,7 +1564,8 @@
   };
   for (const el of [
     elSelGuide, elSelCalibration, elSelControlSide, elSelHydration,
-    elSelConjugate, elInProfileWidthRatio, elInTestOffset, elInTestMinDist, elInBetaModeT,
+    elSelConjugate, elInGuideRoiPerp, elInGuideRoiAlong, elInGuidePosSigma, elInFidRoiTighten,
+    elInProfileWidthRatio, elInTestOffset, elInTestMinDist, elInBetaModeT,
     elInTestSigma, elInMagentaPenalty, elInMadMult,
     elInStripLengthMm, elInStripWidthMm, elInControlGuessX,
     elInFidRectL, elInFidRectW, elInFidSquare,

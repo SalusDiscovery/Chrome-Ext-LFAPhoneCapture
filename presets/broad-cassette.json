@@ -13,6 +13,10 @@
     "lfaConfig": {
       "registration_mode": "guide_assisted",
       "guide_orientation": "portrait",
+      "guide_roi_along_frac": 0.20,
+      "guide_roi_perp_frac": 0.09,
+      "guide_pos_sigma_frac": 0.065,
+      "fiducial_roi_tighten_frac": 0.45,
       "calibration_mode": "legacy",
       "control_side": "auto",
       "hydration_state": "wet",

@@ -496,6 +496,13 @@ select, input[type="number"], input[type="text"], input[type="url"] {
   flex: 1;
   min-width: 0;
 }
+.setting-row[title] .setting-lbl,
+.setting-row-col[title] .setting-lbl,
+.re-field[title] span {
+  cursor: help;
+  text-decoration: underline dotted rgba(148, 163, 184, 0.45);
+  text-underline-offset: 2px;
+}
 
 .inline-ctrl {
   display: flex;
