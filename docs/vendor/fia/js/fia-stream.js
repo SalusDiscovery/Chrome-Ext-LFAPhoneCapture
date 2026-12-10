@@ -38,7 +38,7 @@
       this.videoEl = null;
 
       this.sampleCanvas = document.createElement('canvas');
-      this.sampleCtx = this.sampleCanvas.getContext('2d', { willReadFrequently: true });
+      this.sampleCtx = this.sampleCanvas.getContext('2d', { colorSpace: 'srgb', willReadFrequently: true });
 
       this.lastPacket = null;
       this.lastVectors = null;
