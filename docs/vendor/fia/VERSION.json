@@ -1,7 +1,7 @@
 {
   "source_repo": "C-Library-FastImageAnalysis",
-  "source_commit": "443046d",
-  "wasm_hash": "1309012646",
-  "synced_utc": "2026-12-10T14:35:26Z",
-  "wasm_bytes": 401388
+  "source_commit": "977cf14",
+  "wasm_hash": "0c8347c131",
+  "synced_utc": "2026-12-15T21:11:01Z",
+  "wasm_bytes": 411209
 }

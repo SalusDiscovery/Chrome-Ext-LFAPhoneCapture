@@ -22,14 +22,39 @@
 
   /**
    * Build a self-contained SVG string from an array of OverlayPrimitives.
+   *
+   * @param {Array} overlays OverlayPrimitive list in oriented raw-frame pixel coordinates [0..width] x [0..height]
+   * @param {number} width   Oriented raw-frame pixel width
+   * @param {number} height  Oriented raw-frame pixel height
+   * @param {string|Object} [extraStyleOrOpts] Optional extra CSS style string OR { extraStyle, viewport }
    */
-  function overlaysToSVGString(overlays, width, height, extraStyle) {
+  function overlaysToSVGString(overlays, width, height, extraStyleOrOpts) {
     const w = Math.max(1, Math.round(width || 1280));
     const h = Math.max(1, Math.round(height || 960));
+    const isObj = Boolean(extraStyleOrOpts && typeof extraStyleOrOpts === 'object');
+    const extraStyle = isObj ? (extraStyleOrOpts.extraStyle || '') : (extraStyleOrOpts || '');
+    const vpArg = isObj ? extraStyleOrOpts.viewport : null;
+    const mapping = vpArg
+      ? (typeof vpArg.getMapping === 'function' ? vpArg.getMapping() : vpArg)
+      : null;
+
+    let vbAttr = `0 0 ${w} ${h}`;
+    let parAttr = 'xMidYMid meet';
+    let zoomDiv = 1.0;
+    if (mapping && mapping.valid && mapping.viewBox) {
+      const scaleX = w / Math.max(1, mapping.orientedW || w);
+      const scaleY = h / Math.max(1, mapping.orientedH || h);
+      const vb = mapping.viewBox;
+      vbAttr = `${(vb.x * scaleX).toFixed(3)} ${(vb.y * scaleY).toFixed(3)} ${(vb.width * scaleX).toFixed(3)} ${(vb.height * scaleY).toFixed(3)}`;
+      parAttr = 'none';
+      zoomDiv = Math.max(1.0, Number(mapping.viewZoom) || 1.0);
+    }
+
     const parts = [
-      `<svg xmlns="${SVG_NS}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid meet" ` +
+      `<svg xmlns="${SVG_NS}" viewBox="${vbAttr}" preserveAspectRatio="${parAttr}" ` +
+      `data-natural-width="${w}" data-natural-height="${h}" ` +
       `class="fia-svg-overlay usb-camera-svg-overlay" ` +
-      `style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;${escAttr(extraStyle || '')}">`
+      `style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;${escAttr(extraStyle)}">`
     ];
 
     const list = Array.isArray(overlays) ? overlays : [];
@@ -38,8 +63,9 @@
       if (!ov || !Array.isArray(ov.coords)) continue;
       const c = ov.coords;
       const color = escAttr(ov.color || '#22c55e');
-      const sw = Number.isFinite(ov.stroke_width) ? ov.stroke_width : 2;
-      const dash = ov.dashed ? ` stroke-dasharray="${Math.round(sw * 3)} ${Math.round(sw * 2)}"` : '';
+      const swRaw = Number.isFinite(ov.stroke_width) ? ov.stroke_width : 2;
+      const sw = +(Math.max(0.6, swRaw / zoomDiv)).toFixed(2);
+      const dash = ov.dashed ? ` stroke-dasharray="${+(sw * 3).toFixed(2)} ${+(sw * 2).toFixed(2)}"` : '';
       const role = escAttr(ov.role || '');
 
       let labelX = null;
@@ -48,11 +74,11 @@
       if (ov.kind === 'line' && c.length >= 4) {
         parts.push(`<line data-role="${role}" x1="${c[0]}" y1="${c[1]}" x2="${c[2]}" y2="${c[3]}" stroke="${color}" stroke-width="${sw}"${dash} />`);
         labelX = c[0];
-        labelY = Math.min(c[1], c[3]) - 6;
+        labelY = Math.min(c[1], c[3]) - 6 / zoomDiv;
       } else if (ov.kind === 'rect' && c.length >= 4) {
         parts.push(`<rect data-role="${role}" x="${c[0]}" y="${c[1]}" width="${c[2]}" height="${c[3]}" fill="none" stroke="${color}" stroke-width="${sw}"${dash} />`);
-        labelX = c[0] + 4;
-        labelY = c[1] - 6;
+        labelX = c[0] + 4 / zoomDiv;
+        labelY = c[1] - 6 / zoomDiv;
       } else if ((ov.kind === 'polygon' || ov.kind === 'polyline') && c.length >= 4) {
         const pts = [];
         let minY = Infinity;
@@ -67,31 +93,32 @@
         const tag = ov.kind === 'polygon' ? 'polygon' : 'polyline';
         parts.push(`<${tag} data-role="${role}" points="${pts.join(' ')}" fill="none" stroke="${color}" stroke-width="${sw}"${dash} />`);
         labelX = anchorX;
-        labelY = minY - 6;
+        labelY = minY - 6 / zoomDiv;
       } else if (ov.kind === 'circle' && c.length >= 3) {
         parts.push(`<circle data-role="${role}" cx="${c[0]}" cy="${c[1]}" r="${c[2]}" fill="none" stroke="${color}" stroke-width="${sw}"${dash} />`);
         labelX = c[0] - c[2];
-        labelY = c[1] - c[2] - 6;
+        labelY = c[1] - c[2] - 6 / zoomDiv;
       } else if (ov.kind === 'point' && c.length >= 2) {
-        parts.push(`<circle data-role="${role}" cx="${c[0]}" cy="${c[1]}" r="${Math.max(3, sw * 1.5)}" fill="${color}" />`);
-        labelX = c[0] + 6;
-        labelY = c[1] - 6;
+        parts.push(`<circle data-role="${role}" cx="${c[0]}" cy="${c[1]}" r="${+(Math.max(2, sw * 1.5)).toFixed(2)}" fill="${color}" />`);
+        labelX = c[0] + 6 / zoomDiv;
+        labelY = c[1] - 6 / zoomDiv;
       } else if (ov.kind === 'text' && c.length >= 2) {
         labelX = c[0];
         labelY = c[1];
       }
 
       if (ov.label && labelX !== null && labelY !== null) {
-        const baseFont = Math.max(12, Math.round(Math.min(w, h) * 0.022));
+        const baseFont = Math.max(8, Math.round((Math.min(w, h) * 0.022) / zoomDiv));
         const isLineTag = (role === 'control_line_label' || role === 'test_line_label');
-        const fontSize = isLineTag ? Math.round(baseFont * 2.4) : baseFont;
+        const fontSize = isLineTag ? Math.round(baseFont * 2.2) : baseFont;
         const fontWeight = isLineTag ? '700' : '600';
         const fontFamily = isLineTag
           ? 'Verdana, Arial, Liberation Sans, sans-serif'
           : 'system-ui, -apple-system, sans-serif';
+        const labelStrokeW = +(Math.max(1.0, 3.0 / zoomDiv)).toFixed(2);
         const strokeAttrs = isLineTag
           ? ''
-          : ' stroke="rgba(0,0,0,0.75)" stroke-width="3" paint-order="stroke"';
+          : ` stroke="rgba(0,0,0,0.75)" stroke-width="${labelStrokeW}" paint-order="stroke"`;
         const ty = Math.max(fontSize + 2, labelY);
         parts.push(
           `<text data-role="${role}-label" x="${labelX}" y="${ty}" fill="${color}" ` +
@@ -108,13 +135,13 @@
   /**
    * Render OverlayPrimitives directly into a container DOM element as a pixel-locked SVG.
    */
-  function renderOverlaysToContainer(containerEl, overlays, width, height) {
+  function renderOverlaysToContainer(containerEl, overlays, width, height, opts) {
     if (!containerEl) return;
     if (!overlays || overlays.length === 0) {
       containerEl.innerHTML = '';
       return;
     }
-    containerEl.innerHTML = overlaysToSVGString(overlays, width, height);
+    containerEl.innerHTML = overlaysToSVGString(overlays, width, height, opts);
   }
 
   /**

@@ -13,6 +13,7 @@
     "lfaConfig": {
       "registration_mode": "guide_assisted",
       "guide_orientation": "portrait",
+      "fiducial_guide_fill_frac": 0.37,
       "guide_roi_along_frac": 0.18,
       "guide_roi_perp_frac": 0.08,
       "guide_pos_sigma_frac": 0.055,

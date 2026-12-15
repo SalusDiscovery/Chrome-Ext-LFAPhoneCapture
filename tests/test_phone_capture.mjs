@@ -30,6 +30,7 @@ const HK = require('../shared/js/hotkey-util.js');
       'dist/lfa_computer.js',
       'dist/lfa_computer.wasm',
       'js/fia-camera-source.js',
+      'js/fia-viewport.js',
       'js/fia-overlay.js',
       'js/fia-plot.js',
       'js/fia-stream.js',
@@ -367,6 +368,54 @@ const HK = require('../shared/js/hotkey-util.js');
     assert.equal(st.lfaConfig.control_side, 'auto');
     assert.equal(st.lfaConfig.strip_length_mm, 11.4);
     assert.equal(st.lfaConfig.fiducial_rect_l_mm, 25.0);
+  }
+
+  // Verify FIAViewport exact pixel lock between <video> and <svg viewBox> across 1x/2x/3x viewZoom & 0/90/180/270 deg!
+  {
+    const VP = require('../docs/vendor/fia/js/fia-viewport.js');
+    const OV = require('../docs/vendor/fia/js/fia-overlay.js');
+
+    // Phone portrait raw 960x1280 inside landscape 360x240 stage across viewZoom = 1, 2, 3
+    for (const z of [1.0, 2.0, 3.0]) {
+      const m = VP.computeViewportMapping({
+        rawW: 960, rawH: 1280, rotation: 0, flipH: false, flipV: false,
+        containerW: 360, containerH: 240, viewZoom: z, cameraZoom: 1.0
+      });
+      assert.equal(m.valid, true);
+      // Verify arbitrary raw pixel (px, py) lands at IDENTICAL CSS coordinate in <video> and <svg viewBox>
+      for (const [px, py] of [[480, 640], [342, 490], [618, 790], [100, 300]]) {
+        const vidCssX = 0.5 * m.containerW + (px - 0.5 * m.orientedW) * m.cssPxPerRawPx;
+        const vidCssY = 0.5 * m.containerH + (py - 0.5 * m.orientedH) * m.cssPxPerRawPx;
+        const svgCssX = ((px - m.viewBox.x) / m.viewBox.width) * m.containerW;
+        const svgCssY = ((py - m.viewBox.y) / m.viewBox.height) * m.containerH;
+        assert.ok(Math.abs(vidCssX - svgCssX) < 1e-6, `X mismatch at z=${z}: ${vidCssX} vs ${svgCssX}`);
+        assert.ok(Math.abs(vidCssY - svgCssY) < 1e-6, `Y mismatch at z=${z}: ${vidCssY} vs ${svgCssY}`);
+      }
+      // Verify 0.37 SmartFiducial guide (355 x 380 raw px centered at 480, 640) fits 100% inside visibleRect at 1x, 2x, AND 3x!
+      const guideHalfW = 0.5 * 29 * (0.37 * 960 / 29); // 177.6 px
+      const guideHalfH = 0.5 * 31 * (0.37 * 960 / 29); // 189.8 px
+      assert.ok(480 - guideHalfW >= m.visibleRect.x && 480 + guideHalfW <= m.visibleRect.x + m.visibleRect.width,
+        `Fiducial guide X must fit inside visible viewport at ${z}x`);
+      assert.ok(640 - guideHalfH >= m.visibleRect.y && 640 + guideHalfH <= m.visibleRect.y + m.visibleRect.height,
+        `Fiducial guide Y must fit inside visible viewport at ${z}x`);
+
+      // Verify FIAOverlay emits matching viewBox + preserveAspectRatio="none" + crisp zoomed strokes
+      const svgStr = OV.overlaysToSVGString(
+        [{ kind: 'rect', coords: [302, 450, 355, 380], color: '#ef4444', stroke_width: 3, dashed: true }],
+        960, 1280, { viewport: m }
+      );
+      assert.ok(svgStr.includes('preserveAspectRatio="none"'));
+      assert.ok(svgStr.includes('data-natural-width="960"'));
+    }
+
+    // Verify 90 deg rotation swaps oriented dimensions cleanly (1280x960 -> 960x1280)
+    const m90 = VP.computeViewportMapping({
+      rawW: 1280, rawH: 960, rotation: 90, flipH: false, flipV: false,
+      containerW: 400, containerH: 300, viewZoom: 1.5
+    });
+    assert.equal(m90.orientedW, 960);
+    assert.equal(m90.orientedH, 1280);
+    assert.ok(Math.abs(m90.viewBox.width / m90.viewBox.height - 400 / 300) < 1e-6);
   }
 
   assert.equal(HK.matchesHotkey({ code: 'Space', key: ' ', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false }, HK.DEFAULT_HOTKEY), true);

@@ -20,8 +20,8 @@
   const elBtnTorch = $('btnTorch');
   const elBtnToggleCam = $('btnToggleCam');
   const elBtnHeroStart = $('btnHeroStart');
+  const elVideoStage = $('videoStage');
   const elVideo = $('videoEl');
-  const elStageZoomWrap = $('stageZoomWrap');
   const elOverlayLayer = $('overlayLayer');
   const elStageCta = $('stageCta');
   const elLivePlot = $('livePlot');
@@ -34,13 +34,13 @@
   ];
 
   const ZOOM_CYCLE = [2.0, 3.0, 1.0];
-  const SCREEN_TICK_NORM = 0.68; // Visual Control guide position on screen (68% right in Land, 68% down in Port -> C below T)
 
   let link = null;
   let camera = null;
+  let viewport = null;
   let stream = null;
   let camRunning = false;
-  let targetZoom = 2.0; // Pure browser-side 2x pseudo-zoom default (native 1x lens -> zero camera switching & zero clipping!)
+  let targetViewZoom = 2.0; // Pure UI viewport zoom (magnifies live feed + overlay via exact SVG viewBox; keeps camera at native 1x & raw ROIs invariant!)
   let torchWanted = false; // Default NO camera light (ambient light avoids coaxial macro specular glare; tap Light to enable)
   let lastPacket = null;
   let lastVectors = null;
@@ -63,10 +63,12 @@
   const lfaConfig = {
     registration_mode: 'guide_assisted',
     guide_orientation: 'portrait',
-    guide_view_zoom: 2.0,
-    guide_roi_along_frac: 0.20,
-    guide_roi_perp_frac: 0.09,
-    guide_pos_sigma_frac: 0.065,
+    fiducial_guide_fill_frac: 0.37,
+    guide_tick_norm: 0.59,
+    guide_tick_len_frac: 0.08,
+    guide_roi_along_frac: 0.14,
+    guide_roi_perp_frac: 0.06,
+    guide_pos_sigma_frac: 0.045,
     fiducial_roi_tighten_frac: 0.45,
     calibration_mode: 'legacy',
     control_side: 'auto',
@@ -91,15 +93,6 @@
     min_peak_mad_mult: 0.0,
     compute_auc: true
   };
-
-  function syncGuideForZoom() {
-    const z = Math.max(1.0, Number(targetZoom) || 1.0);
-    // Pass active CSS preview zoom factor into C++ `guide_view_zoom` so ALL guides (Legacy blue tick +
-    // perimeter AND SmartFiducial 4-corner boxes + Tier-1 hints) plus the elliptical Control ROI & sigma
-    // stay visually identical on screen across 2x / 3x / 1x while WASM processes the full 1x sensor frame!
-    lfaConfig.guide_view_zoom = +z.toFixed(3);
-    lfaConfig.guide_tick_norm = SCREEN_TICK_NORM;
-  }
 
   function renderCornerMsg() {
     const useOverride = Date.now() < overrideMsgUntil && overrideMsgText;
@@ -130,7 +123,6 @@
   async function applyGuideOrientation(orient, notifyPc) {
     lfaConfig.guide_orientation = orient;
     lfaConfig.registration_mode = orient === 'auto' ? 'auto_strip' : 'guide_assisted';
-    syncGuideForZoom();
     updateGuideButtonUI();
     if (stream && stream.ready) {
       await stream.updateConfig(lfaConfig);
@@ -325,6 +317,12 @@
 
   // --- WASM Engine ---
   async function initWasm() {
+    viewport = new window.FIAViewport({
+      stageEl: elVideoStage,
+      videoEl: elVideo,
+      overlayContainerEl: elOverlayLayer,
+      viewZoom: targetViewZoom
+    });
     const bv = encodeURIComponent(window.FIA_WASM_BUILD || String(Date.now()));
     stream = new window.FIAStream({
       workerUrl: `./vendor/fia/js/fia-worker.js?v=${bv}`,
@@ -332,6 +330,7 @@
       config: lfaConfig,
       fps: 15,
       overlayContainerEl: elOverlayLayer,
+      viewport,
       onResult: handleWasmResult,
       onError: (err) => showCornerAlert('warn', `WASM error: ${err.message || err}`)
     });
@@ -355,9 +354,13 @@
     const devId = packet?.data?.device_id || (cal && cal.device_id) || '';
     const devTag = devId ? ` · #${devId}` : '';
     const glareWarn = Boolean(cal && cal.glare_warning);
+    const missingFids = Array.isArray(st.codes) && st.codes.includes('FIDUCIALS_NOT_FOUND');
     if (glareWarn) {
       liveStatusText = `⚠ ${cal.glare_warning_reason || st.message || 'Glare/clip — tilt slightly'}${devTag}`;
       liveStatusKind = 'warn';
+    } else if (missingFids) {
+      liveStatusText = `ALIGN 4 FIDUCIALS · N=${bc}/${bt}${devTag}`;
+      liveStatusKind = 'track';
     } else {
       liveStatusText = `${stateLbl} · N=${bc}/${bt}${culled > 0 ? ` (-${culled})` : ''}${devTag}`;
       liveStatusKind = stateStr === 'locked' ? 'ok' : stateStr === 'tracking' ? 'track' : stateStr === 'degraded' ? 'warn' : '';
@@ -473,10 +476,11 @@
   async function refreshCameras(probe) {
     if (!camera) {
       camera = new window.FIACameraSource(elVideo, {
-        preferredWidth: 1280,
-        preferredHeight: 960,
+        preferredWidth: 1600,
+        preferredHeight: 1200,
         facingMode: 'environment'
       });
+      if (viewport) viewport.setCameraSource(camera);
     }
     try {
       const devs = await camera.listDevices(probe);
@@ -498,25 +502,22 @@
   }
 
   function updateZoomUI() {
-    if (elBtnZoom) elBtnZoom.textContent = `${targetZoom}×`;
+    if (elBtnZoom) elBtnZoom.textContent = `${targetViewZoom}×`;
   }
 
-  async function applyZoom(factor, announce) {
-    targetZoom = Number(factor) || 2.0;
+  async function applyViewZoom(factor, announce) {
+    targetViewZoom = Number(factor) || 2.0;
     updateZoomUI();
-    // Pure browser-side pseudo-zoom: keeps camera at native 1x (zero lens switching!) and
-    // feeds the full uncropped 1x frame to WASM so real image data extends past the preview edge!
-    if (elStageZoomWrap) {
-      elStageZoomWrap.style.transform = targetZoom > 1.01 ? `scale(${targetZoom})` : '';
+    // Pure UI viewport zoom via FIAViewport: keeps camera at native 1x (cameraZoom=1.0) and feeds
+    // the exact uncropped 1x raw frame to WASM with ZERO change to raw-pixel guides or search ROIs!
+    if (viewport) {
+      viewport.setViewZoom(targetViewZoom);
     }
-    syncGuideForZoom();
-    if (stream && stream.ready) {
-      if (typeof stream.setDigitalZoom === 'function') stream.setDigitalZoom(1.0);
-      await stream.updateConfig(lfaConfig);
-      await stream.reset();
+    if (stream && stream.ready && typeof stream.setDigitalZoom === 'function') {
+      stream.setDigitalZoom(1.0);
     }
     if (announce) {
-      showCornerAlert('track', `View Zoom: ${targetZoom}×`, 1400);
+      showCornerAlert('track', `View Zoom: ${targetViewZoom}×`, 1400);
     }
   }
 
@@ -540,8 +541,9 @@
       elBtnToggleCam.textContent = 'Stop';
       elBtnToggleCam.classList.remove('btn-primary');
 
-      // Auto-apply default 2x zoom (native hardware zoom if supported, else lossless center-crop digital zoom)
-      await applyZoom(targetZoom, false);
+      // Apply current UI viewZoom (keeps hardware cameraZoom at native 1.0x!)
+      if (viewport) viewport.refresh();
+      await applyViewZoom(targetViewZoom, false);
 
       // Auto-turn on camera light (torch) for even, shadow-free LFA illumination when supported!
       if (torchWanted && camera.getTorchSupported()) {
@@ -635,15 +637,14 @@
             if (lfaConfig.guide_orientation !== 'auto' && Number.isFinite(lfaConfig.test_offset_mm)) {
               lfaConfig.test_offset_mm = -Math.abs(lfaConfig.test_offset_mm);
             }
-            // In SmartFiducial mode, keep user's active zoom (e.g. 2x default — C++ `guide_view_zoom` scales
-            // all 4 corner fiducial boxes cleanly!) and turn off coaxial torch if on to avoid macro glare.
+            // In SmartFiducial mode, keep user's active viewZoom (raw guide scale is invariant to viewZoom!)
+            // and turn off coaxial torch if on to avoid macro glare.
             if (lfaConfig.calibration_mode === 'smart_fiducial' && prevCal !== 'smart_fiducial') {
               if (camera && camRunning && camera.torchOn) {
                 torchWanted = false;
                 camera.setTorch(false).then(updateTorchUI).catch(() => {});
               }
             }
-            syncGuideForZoom();
             updateGuideButtonUI();
             if (stream && stream.ready) {
               await stream.updateConfig(lfaConfig);
@@ -695,9 +696,9 @@
   });
   if (elBtnZoom) {
     elBtnZoom.addEventListener('click', () => {
-      const idx = ZOOM_CYCLE.indexOf(targetZoom);
+      const idx = ZOOM_CYCLE.indexOf(targetViewZoom);
       const next = ZOOM_CYCLE[(idx + 1) % ZOOM_CYCLE.length];
-      applyZoom(next, true);
+      applyViewZoom(next, true);
     });
   }
   elBtnTorch.addEventListener('click', async () => {
@@ -716,10 +717,6 @@
   (async function boot() {
     if (elPhoneVersionBadge && window.CHROME_EXT_VERSION && window.CHROME_EXT_VERSION.tag) {
       elPhoneVersionBadge.textContent = window.CHROME_EXT_VERSION.tag;
-    }
-    syncGuideForZoom();
-    if (elStageZoomWrap && targetZoom > 1.01) {
-      elStageZoomWrap.style.transform = `scale(${targetZoom})`;
     }
     updateGuideButtonUI();
     updateZoomUI();

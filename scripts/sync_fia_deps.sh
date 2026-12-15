@@ -25,7 +25,7 @@ sync_target() {
   mkdir -p "${dest}/dist" "${dest}/js"
   cp "${UPSTREAM}/wasm/dist/lfa_computer.js" "${dest}/dist/lfa_computer.js"
   cp "${UPSTREAM}/wasm/dist/lfa_computer.wasm" "${dest}/dist/lfa_computer.wasm"
-  for f in fia-camera-source.js fia-stream.js fia-worker.js fia-overlay.js fia-plot.js; do
+  for f in fia-camera-source.js fia-viewport.js fia-stream.js fia-worker.js fia-overlay.js fia-plot.js; do
     cp "${UPSTREAM}/wasm/js/${f}" "${dest}/js/${f}"
   done
   cat > "${dest}/build-id.js" <<EOF

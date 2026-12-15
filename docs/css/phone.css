@@ -152,27 +152,22 @@ html, body {
   border: 1px solid var(--border);
 }
 
-.stage-zoom-wrap {
+.stage video {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  transform-origin: center center;
-  transition: transform 0.14s ease-out;
-  will-change: transform;
-}
-
-.stage-zoom-wrap video {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
   width: 100%;
   height: 100%;
   object-fit: contain;
   display: block;
 }
 
-.stage-zoom-wrap .overlay-layer {
+.stage .overlay-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: 4;
 }
 
 /* Single compact overlaid message badge in the top-left corner of the video feed */

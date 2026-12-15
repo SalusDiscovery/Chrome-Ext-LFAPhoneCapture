@@ -24,9 +24,11 @@
         flipV: false,
         digitalZoom: 1.0,
         overlayContainerEl: null,
+        viewport: null,
         onResult: null,
         onError: null
       }, options || {});
+      this.viewport = this.options.viewport || null;
 
       this.worker = null;
       this.ready = false;
@@ -93,12 +95,16 @@
         this.lastVectors = msg.vectors;
         this.lastBurstCount = msg.burstCount || 0;
 
+        if (this.viewport && typeof this.viewport.setOrientedSize === 'function' && msg.packet && msg.packet.meta) {
+          this.viewport.setOrientedSize(msg.packet.meta.width, msg.packet.meta.height);
+        }
         if (this.options.overlayContainerEl && global.FIAOverlay) {
           global.FIAOverlay.renderOverlaysToContainer(
             this.options.overlayContainerEl,
             msg.packet.overlays,
             msg.packet.meta.width,
-            msg.packet.meta.height
+            msg.packet.meta.height,
+            this.viewport ? { viewport: this.viewport } : undefined
           );
         }
         if (this.options.onResult) {
@@ -120,10 +126,20 @@
       });
     }
 
+    setViewport(viewport) {
+      this.viewport = viewport || null;
+      if (this.viewport && typeof this.viewport.setOrientation === 'function') {
+        this.viewport.setOrientation(this.options.rotation, this.options.flipH, this.options.flipV);
+      }
+    }
+
     setOrientation(rotation, flipH, flipV) {
       this.options.rotation = parseInt(rotation, 10) || 0;
       this.options.flipH = Boolean(flipH);
       this.options.flipV = Boolean(flipV);
+      if (this.viewport && typeof this.viewport.setOrientation === 'function') {
+        this.viewport.setOrientation(this.options.rotation, this.options.flipH, this.options.flipV);
+      }
     }
 
     setDigitalZoom(factor) {
@@ -194,9 +210,16 @@
             this.lastPacket = msg.packet;
             this.lastVectors = msg.vectors;
             this.lastBurstCount = msg.burstCount || 0;
+            if (this.viewport && typeof this.viewport.setOrientedSize === 'function') {
+              this.viewport.setOrientedSize(width, height);
+            }
             if (this.options.overlayContainerEl && global.FIAOverlay) {
               global.FIAOverlay.renderOverlaysToContainer(
-                this.options.overlayContainerEl, msg.packet.overlays, width, height
+                this.options.overlayContainerEl,
+                msg.packet.overlays,
+                width,
+                height,
+                this.viewport ? { viewport: this.viewport } : undefined
               );
             }
             resolve(msg);
