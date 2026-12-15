@@ -273,3 +273,39 @@ html, body {
 
 .btn-big-capture:active { transform: scale(0.98); }
 .btn-big-capture:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.btn-debug-burst {
+  flex-shrink: 0;
+  min-width: 78px;
+  height: 48px;
+  padding: 0 10px;
+  border-radius: 11px;
+  border: 2px solid #475569;
+  background: #0f172a;
+  color: #cbd5e1;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+}
+.btn-debug-burst.dbg-rec {
+  background: #991b1b;
+  border-color: #f87171;
+  color: #fee2e2;
+  box-shadow: 0 0 12px rgba(248, 113, 113, 0.45);
+}
+.btn-debug-burst.dbg-pack {
+  background: #312e81;
+  border-color: #818cf8;
+  color: #e0e7ff;
+}
+.btn-debug-burst.dbg-ready {
+  background: linear-gradient(180deg, #0284c7, #0369a1);
+  border-color: #38bdf8;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.5);
+}
+.btn-debug-burst:active { transform: scale(0.97); }
+.btn-debug-burst:disabled { opacity: 0.42; cursor: not-allowed; }

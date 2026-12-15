@@ -26,6 +26,7 @@
   const elStageCta = $('stageCta');
   const elLivePlot = $('livePlot');
   const elBtnCaptureSend = $('btnCaptureSend');
+  const elBtnDebugBurst = $('btnDebugBurst');
 
   const GUIDE_CYCLE = [
     { value: 'portrait',  label: '⇅ Port' },
@@ -52,6 +53,15 @@
   let audioUnlocked = false;
   let sfxAudio = null;
   let wavUrls = null;
+
+  // 9-frame lossless raw-frame + ResultPacket debug burst recorder
+  const DEBUG_TARGET_FRAMES = 9;
+  let dbgState = 'idle'; // 'idle' | 'recording' | 'packing' | 'ready'
+  let dbgEntries = [];
+  let dbgReadyFile = null;
+  let dbgReadyUrl = null;
+  let dbgReadyFilename = '';
+  let dbgResetTimer = null;
 
   // Single corner message state: temporary alert overrides live strip status for 2.6 s
   let overrideMsgUntil = 0;
@@ -296,6 +306,195 @@
     return Boolean(link && (link.mode === 'p2p' || link.mode === 'relay'));
   }
 
+  function updateDebugButtonUI() {
+    if (!elBtnDebugBurst) return;
+    elBtnDebugBurst.classList.remove('dbg-rec', 'dbg-pack', 'dbg-ready');
+    if (dbgState === 'recording') {
+      elBtnDebugBurst.disabled = false;
+      elBtnDebugBurst.classList.add('dbg-rec');
+      elBtnDebugBurst.textContent = `REC ${dbgEntries.length}/${DEBUG_TARGET_FRAMES}`;
+    } else if (dbgState === 'packing') {
+      elBtnDebugBurst.disabled = true;
+      elBtnDebugBurst.classList.add('dbg-pack');
+      elBtnDebugBurst.textContent = 'PACK…';
+    } else if (dbgState === 'ready' && dbgReadyFile) {
+      elBtnDebugBurst.disabled = false;
+      elBtnDebugBurst.classList.add('dbg-ready');
+      elBtnDebugBurst.textContent = 'SAVE 9f';
+    } else {
+      elBtnDebugBurst.disabled = !camRunning;
+      elBtnDebugBurst.textContent = '9f DBG';
+    }
+  }
+
+  function clearDebugReadyAsset() {
+    clearTimeout(dbgResetTimer);
+    dbgResetTimer = null;
+    if (dbgReadyUrl) {
+      try { URL.revokeObjectURL(dbgReadyUrl); } catch (_) {}
+      dbgReadyUrl = null;
+    }
+    dbgReadyFile = null;
+    dbgReadyFilename = '';
+    if (dbgState === 'ready') dbgState = 'idle';
+    updateDebugButtonUI();
+  }
+
+  function triggerBlobDownload(url, filename) {
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { try { a.remove(); } catch (_) {} }, 100);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function shareOrDownloadDebugBurst() {
+    if (!dbgReadyFile || !dbgReadyUrl) return;
+    const filename = dbgReadyFilename;
+    const file = dbgReadyFile;
+    try {
+      if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: filename,
+          text: 'FIA LFA 9-frame raw debug snapshot'
+        });
+        showCornerAlert('ok', `Shared ${filename}`, 2400);
+        clearDebugReadyAsset();
+        return;
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        showCornerAlert('track', 'Share canceled — tap SAVE 9f to retry', 2200);
+        return;
+      }
+    }
+    triggerBlobDownload(dbgReadyUrl, filename);
+    showCornerAlert('ok', `Saved ${filename}`, 2400);
+    clearDebugReadyAsset();
+  }
+
+  async function finalizeDebugBurst() {
+    dbgState = 'packing';
+    updateDebugButtonUI();
+    showCornerAlert('track', 'Packing 9 raw PNG frames + packets…', 3000);
+
+    // Yield one frame so the PACK… UI updates cleanly before PNG encoding
+    await new Promise((r) => requestAnimationFrame(r));
+
+    const captured = dbgEntries.slice();
+    dbgEntries = [];
+
+    let camSettings = null;
+    let camCaps = null;
+    try {
+      const track = camera && camera.track ? camera.track : (elVideo.srcObject && elVideo.srcObject.getVideoTracks()[0]);
+      if (track) {
+        if (typeof track.getSettings === 'function') camSettings = track.getSettings();
+        if (typeof track.getCapabilities === 'function') camCaps = track.getCapabilities();
+      }
+    } catch (_) {}
+
+    const frames = [];
+    for (let i = 0; i < captured.length; i++) {
+      const item = captured[i];
+      let pngUrl = null;
+      if (item.canvas && item.canvas.width > 0) {
+        pngUrl = item.canvas.toDataURL('image/png');
+        // Free backing store immediately
+        item.canvas.width = 0;
+        item.canvas.height = 0;
+      }
+      frames.push({
+        seq: i,
+        captured_ms: item.captured_ms,
+        frame_index: item.packet?.meta?.frame_index ?? null,
+        timestamp_ms: item.packet?.meta?.timestamp_ms ?? null,
+        width: item.width,
+        height: item.height,
+        image_png_data_url: pngUrl,
+        packet: item.packet,
+        vectors: item.vectors
+      });
+    }
+
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
+    const filename = `lfa-debug-9f-${stamp}.json`;
+
+    const bundle = {
+      schema_version: 'fia-debug-burst-1.0',
+      captured_at: now.toISOString(),
+      app_version: (window.CHROME_EXT_VERSION && window.CHROME_EXT_VERSION.tag) || 'dev',
+      fia_build_id: window.FIA_WASM_BUILD || 'unknown',
+      user_agent: navigator.userAgent,
+      view_zoom: targetViewZoom,
+      camera_zoom: 1.0,
+      viewport_mapping: viewport && typeof viewport.getMapping === 'function' ? viewport.getMapping() : null,
+      camera_settings: camSettings,
+      camera_capabilities: camCaps,
+      lfa_config: JSON.parse(JSON.stringify(lfaConfig)),
+      frames
+    };
+
+    const jsonText = JSON.stringify(bundle);
+    const blob = new Blob([jsonText], { type: 'application/json' });
+    const sizeMb = (blob.size / (1024 * 1024)).toFixed(1);
+
+    clearDebugReadyAsset();
+    dbgReadyFilename = filename;
+    dbgReadyUrl = URL.createObjectURL(blob);
+    try {
+      dbgReadyFile = new File([blob], filename, { type: 'application/json' });
+    } catch (_) {
+      dbgReadyFile = blob;
+    }
+    dbgState = 'ready';
+    updateDebugButtonUI();
+
+    // Auto-download on desktop/Android; keep SAVE 9f ready for 90s so iOS Safari can AirDrop via user gesture!
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (!isIOS) {
+      triggerBlobDownload(dbgReadyUrl, filename);
+      showCornerAlert('ok', `Saved ${filename} (${sizeMb} MB) · tap SAVE 9f to share`, 4200);
+    } else {
+      showCornerAlert('ok', `9f ready (${sizeMb} MB) — tap SAVE 9f to AirDrop/Save`, 6000);
+    }
+    if (navigator.vibrate) navigator.vibrate([35, 45, 35]);
+
+    dbgResetTimer = setTimeout(() => { clearDebugReadyAsset(); }, 90000);
+  }
+
+  function startOrHandleDebugBurstClick() {
+    unlockAudio();
+    if (dbgState === 'ready' && dbgReadyFile) {
+      shareOrDownloadDebugBurst();
+      return;
+    }
+    if (dbgState === 'recording') {
+      dbgState = 'idle';
+      dbgEntries = [];
+      updateDebugButtonUI();
+      showCornerAlert('track', 'Debug recording canceled', 1500);
+      return;
+    }
+    if (!camRunning || dbgState === 'packing') return;
+    clearDebugReadyAsset();
+    dbgEntries = [];
+    dbgState = 'recording';
+    updateDebugButtonUI();
+    showCornerAlert('track', `Recording ${DEBUG_TARGET_FRAMES} raw frames + packets…`, 1800);
+  }
+
   function updateCaptureButtonState() {
     const connected = isLinkReady();
     const hasStrip = Boolean(lastPacket && lastPacket.data && lastPacket.data.control);
@@ -356,7 +555,8 @@
     const glareWarn = Boolean(cal && cal.glare_warning);
     const missingFids = Array.isArray(st.codes) && st.codes.includes('FIDUCIALS_NOT_FOUND');
     if (glareWarn) {
-      liveStatusText = `⚠ ${cal.glare_warning_reason || st.message || 'Glare/clip — tilt slightly'}${devTag}`;
+      const wCode = cal.warning_code ? `${cal.warning_code}: ` : '';
+      liveStatusText = `⚠ ${wCode}${cal.warning_message || st.message || 'Glare/clip — tilt slightly'}${devTag}`;
       liveStatusKind = 'warn';
     } else if (missingFids) {
       liveStatusText = `ALIGN 4 FIDUCIALS · N=${bc}/${bt}${devTag}`;
@@ -373,6 +573,34 @@
     }
     elLivePlot.update(packet, vectors, liveCrop);
     updateCaptureButtonState();
+
+    // Capture exact raw sampleCanvas frame paired 1:1 with this ResultPacket when debug recording is active
+    if (dbgState === 'recording' && stream && stream.sampleCanvas && stream.sampleCanvas.width > 0) {
+      const w = stream.sampleCanvas.width;
+      const h = stream.sampleCanvas.height;
+      const snap = document.createElement('canvas');
+      snap.width = w;
+      snap.height = h;
+      const sctx = snap.getContext('2d');
+      if (sctx) sctx.drawImage(stream.sampleCanvas, 0, 0);
+      dbgEntries.push({
+        captured_ms: Date.now(),
+        width: w,
+        height: h,
+        canvas: snap,
+        packet: JSON.parse(JSON.stringify(packet)),
+        vectors: serializeFullVectors(vectors)
+      });
+      updateDebugButtonUI();
+      if (dbgEntries.length >= DEBUG_TARGET_FRAMES) {
+        finalizeDebugBurst().catch((err) => {
+          dbgState = 'idle';
+          dbgEntries = [];
+          updateDebugButtonUI();
+          showCornerAlert('warn', `Debug pack failed: ${err.message || err}`, 3500);
+        });
+      }
+    }
 
     // Stream lightweight live telemetry to PC Side Panel (~4 Hz over P2P, ~1.2 Hz over MQTT WSS relay;
     // skip continuous telemetry over legacy HTTP ntfy relay to avoid 429 rate limits).
@@ -550,6 +778,7 @@
         await camera.setTorch(true);
       }
       updateTorchUI();
+      updateDebugButtonUI();
 
       if (stream && stream.ready) {
         await stream.reset();
@@ -578,6 +807,11 @@
     elBtnToggleCam.textContent = 'Start';
     elBtnToggleCam.classList.add('btn-primary');
     updateTorchUI();
+    if (dbgState === 'recording') {
+      dbgState = 'idle';
+      dbgEntries = [];
+    }
+    updateDebugButtonUI();
     updateCaptureButtonState();
     elStageCta.style.display = 'flex';
   }
@@ -712,6 +946,9 @@
   elBtnHeroStart.addEventListener('click', () => startCamera());
   elCamSelect.addEventListener('change', () => { if (camRunning) startCamera(); });
   elBtnCaptureSend.addEventListener('click', () => sendCaptureToPc());
+  if (elBtnDebugBurst) {
+    elBtnDebugBurst.addEventListener('click', () => startOrHandleDebugBurstClick());
+  }
 
   // Boot
   (async function boot() {
@@ -720,6 +957,7 @@
     }
     updateGuideButtonUI();
     updateZoomUI();
+    updateDebugButtonUI();
     await initWasm();
     await connectFromUrl();
     updateCaptureButtonState();
